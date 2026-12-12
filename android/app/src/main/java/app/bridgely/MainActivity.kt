@@ -19,6 +19,15 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -52,6 +61,9 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.RadioButton
+import uniffi.bridgely_proto.PathKind
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -62,6 +74,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -98,9 +111,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.google.mlkit.vision.barcode.common.Barcode
-import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
-import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 
 class MainActivity : ComponentActivity() {
     override fun onResume() {
@@ -136,7 +146,7 @@ fun Section(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Card(modifier, shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) { content() }
 }
 
-private enum class Screen(val title: String) { Home(""), Recent("Terbaru"), Clipboard("Clipboard"), Messages("Pesan & aktivitas"), Pair("Hubungkan PC"), Remote("Kontrol PC"), Desktop("Layar PC") }
+private enum class Screen(val title: String) { Home(""), Recent("Terbaru"), Clipboard("Clipboard"), Messages("Pesan & aktivitas"), Pair("Hubungkan PC"), Scan("Pindai QR"), Remote("Kontrol PC") }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -144,7 +154,10 @@ fun BridgelyScreen() {
     val s by Core.state.collectAsStateWithLifecycle()
     val ctx = LocalContext.current
     var screen by rememberSaveable { mutableStateOf(Screen.Home) }
-    BackHandler(screen != Screen.Home) { screen = Screen.Home }
+    var pcView by rememberSaveable { mutableStateOf(false) } // Kontrol PC: show the PC screen instead of the touchpad
+    // the scanner sits on top of the pairing screen; everything else returns home
+    val back = { screen = if (screen == Screen.Scan) Screen.Pair else Screen.Home }
+    BackHandler(screen != Screen.Home) { back() }
 
     // both are granted in system settings, so re-check whenever the user comes back
     var notifAccess by remember { mutableStateOf(NotifListener.enabled(ctx)) }
@@ -168,15 +181,11 @@ fun BridgelyScreen() {
     val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris: List<Uri> ->
         if (uris.isNotEmpty()) Core.sendUris(ctx, uris)
     }
-    fun scanQr() {
-        val options = GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
-        GmsBarcodeScanning.getClient(ctx, options).startScan()
-            .addOnSuccessListener { it.rawValue?.let(Core::pair); screen = Screen.Home }
-    }
+    fun scanQr() { screen = Screen.Scan }
     // a new trusted PC means the pairing finished: back to home
     var knownPeers by remember { mutableStateOf(s.peers.size) }
     LaunchedEffect(s.peers.size) {
-        if (s.peers.size > knownPeers && screen == Screen.Pair) screen = Screen.Home
+        if (s.peers.size > knownPeers && (screen == Screen.Pair || screen == Screen.Scan)) screen = Screen.Home
         knownPeers = s.peers.size
     }
     // a first pairing replaces the home screen; afterwards it is reached from the + button
@@ -186,99 +195,107 @@ fun BridgelyScreen() {
     s.otpShow?.let { (peer, code) ->
         AlertDialog(
             onDismissRequest = {},
-            title = { Text("Kode verifikasi") },
+            title = { Text(t("Kode verifikasi")) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Ketik kode ini di $peer untuk menyelesaikan pairing.")
+                    Text(t("Ketik kode ini di %s untuk menyelesaikan pairing.").format(peer))
                     Text(code.chunked(3).joinToString(" "), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.SemiBold)
                 }
             },
-            confirmButton = { TextButton(onClick = Core::cancelOtp) { Text("Tutup") } },
+            confirmButton = { TextButton(onClick = Core::cancelOtp) { Text(t("Tutup")) } },
         )
     }
+
+    // remote desktop: the PC screen takes the whole phone screen, without the app bar
+    if (current == Screen.Remote && pcView && s.connected != null) {
+        PcFullscreen(onExit = { pcView = false })
+        return
+    }
+    var langOpen by rememberSaveable { mutableStateOf(false) }
+    if (langOpen) LanguageDialog { langOpen = false }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(if (current == Screen.Home) "Bridgely" else current.title, fontWeight = FontWeight.SemiBold) },
+                title = { Text(if (current == Screen.Home) "Bridgely" else t(current.title), fontWeight = FontWeight.SemiBold) },
                 navigationIcon = {
-                    if (screen != Screen.Home) IconButton(onClick = { screen = Screen.Home }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Kembali")
+                    if (screen != Screen.Home) IconButton(onClick = back) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = t("Kembali"))
                     }
                 },
                 actions = {
                     if (current == Screen.Home) IconButton(onClick = { screen = Screen.Pair }) {
-                        Icon(Icons.Filled.Add, contentDescription = "Hubungkan PC lain")
+                        Icon(Icons.Filled.Add, contentDescription = t("Hubungkan PC lain"))
+                    }
+                    if (current == Screen.Remote) IconToggleButton(checked = pcView, onCheckedChange = { pcView = it }, enabled = s.connected != null) {
+                        Icon(painterResource(R.drawable.ic_laptop), contentDescription = if (pcView) t("Tampilkan touchpad") else t("Tampilkan layar PC"))
                     }
                 },
             )
         },
     ) { pad ->
-        if (current == Screen.Remote) {
-            RemoteScreen(pad, s.connected != null)
-            return@Scaffold
-        }
-        if (current == Screen.Desktop) {
-            DesktopScreen(pad, s.connected != null)
-            return@Scaffold
-        }
-        LazyColumn(
+      AnimatedContent(current, transitionSpec = { sharedAxis(initialState.depth, targetState.depth) }, label = "screen") { page ->
+        when (page) {
+            Screen.Remote -> RemoteScreen(pad, s.connected != null)
+            Screen.Scan -> ScanScreen(pad) { code -> Core.pair(code); screen = Screen.Home }
+            else -> LazyColumn(
             Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = pad.calculateTopPadding(), bottom = pad.calculateBottomPadding() + 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (s.ringing) item { RingingBanner() }
-            when (current) {
+            when (page) {
                 Screen.Home -> {
                     item { PcHero(s) }
                     item {
                         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                             val on = s.connected != null
-                            ActionTile(Icons.Filled.Lock, "Kunci PC", on, Modifier.weight(1f), Core::lockPc)
-                            ActionTile(Icons.AutoMirrored.Filled.Send, "Kirim file", on, Modifier.weight(1f)) { pickFiles.launch("*/*") }
+                            ActionTile(Icons.Filled.Lock, t("Kunci PC"), on, Modifier.weight(1f), Core::lockPc)
+                            ActionTile(Icons.AutoMirrored.Filled.Send, t("Kirim file"), on, Modifier.weight(1f)) { pickFiles.launch("*/*") }
                         }
                     }
-                    s.pcMedia?.let { m -> item { PcMediaCard(m) } }
+                    s.pcMedia?.let { m -> item { PcMediaCard(m, s.pcArt) } }
+                    if (s.transfers.isNotEmpty()) item { TransfersCard(s.transfers) }
                     if (!notifAccess) item {
-                        HintCard("Tampilkan notifikasi HP di PC",
-                            "Izinkan akses notifikasi agar notifikasi, balasan, dan kontrol musik HP bisa dipakai dari PC.",
-                            "Buka akses notifikasi", Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                        HintCard(t("Tampilkan notifikasi HP di PC"),
+                            t("Izinkan akses notifikasi agar notifikasi, balasan, dan kontrol musik HP bisa dipakai dari PC."),
+                            t("Buka akses notifikasi"), Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                     }
                     if (!fileAccess) item {
-                        HintCard("Tampilkan wallpaper HP di PC",
-                            "Android hanya memberi wallpaper ke app dengan izin \"Akses semua file\". Bridgely memakainya hanya untuk membaca wallpaper.",
+                        HintCard(t("Tampilkan wallpaper HP di PC"),
+                            t("Android hanya memberi wallpaper ke app dengan izin \"Akses semua file\". Bridgely memakainya hanya untuk membaca wallpaper."),
                             "Izinkan", Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${ctx.packageName}")))
                     }
                     if (missing.isNotEmpty()) item {
                         Section(Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("Pesan, panggilan & foto di PC", style = MaterialTheme.typography.titleMedium)
-                                Text("Izinkan SMS, kontak, log panggilan, telepon, dan foto agar tab Pesan, Panggilan, dan Foto di PC terisi.",
+                                Text(t("Pesan, panggilan & foto di PC"), style = MaterialTheme.typography.titleMedium)
+                                Text(t("Izinkan SMS, kontak, log panggilan, telepon, dan foto agar tab Pesan, Panggilan, dan Foto di PC terisi."),
                                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                FilledTonalButton(onClick = { phonePermissions.launch(missing.toTypedArray()) }) { Text("Izinkan") }
+                                FilledTonalButton(onClick = { phonePermissions.launch(missing.toTypedArray()) }) { Text(t("Izinkan")) }
                             }
                         }
                     }
                     if (!controlAccess) item {
-                        HintCard("Kendalikan HP dari PC",
-                            "Aktifkan layanan aksesibilitas \"Bridgely\" agar mouse dan keyboard PC bisa mengetuk dan mengetik di layar HP yang ditampilkan. " +
-                                "Jika tombolnya abu-abu: Info aplikasi Bridgely › ⋮ › Izinkan setelan terbatas.",
-                            "Buka aksesibilitas", Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                        HintCard(t("Kendalikan HP dari PC"),
+                            t("Aktifkan layanan aksesibilitas \"Bridgely\" agar mouse dan keyboard PC bisa mengetuk dan mengetik di layar HP yang ditampilkan. ") +
+                                t("Jika tombolnya abu-abu: Info aplikasi Bridgely › ⋮ › Izinkan setelan terbatas."),
+                            t("Buka aksesibilitas"), Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                     }
                     if (s.connected == null) item {
-                        HintCard("Tetap tersambung di background",
-                            "Matikan optimasi baterai untuk Bridgely agar koneksi tidak diputus sistem.",
-                            "Buka pengaturan baterai", Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                        HintCard(t("Tetap tersambung di background"),
+                            t("Matikan optimasi baterai untuk Bridgely agar koneksi tidak diputus sistem."),
+                            t("Buka pengaturan baterai"), Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
                     }
                     item { RecentCard(s, onMore = { screen = Screen.Recent }) }
-                    item { NavRow(painterResource(R.drawable.ic_laptop), "Layar PC (remote desktop)") { screen = Screen.Desktop } }
-                    item { NavRow(painterResource(R.drawable.ic_laptop), "Kontrol PC (touchpad & keyboard)") { screen = Screen.Remote } }
-                    item { NavRow(painterResource(R.drawable.ic_folder), "File diterima") { openDownloads(ctx) } }
-                    item { NavRow(painterResource(R.drawable.ic_clip), "Clipboard") { screen = Screen.Clipboard } }
-                    item { NavRow(painterResource(R.drawable.ic_chat), "Pesan & aktivitas") { screen = Screen.Messages } }
+                    item { NavRow(painterResource(R.drawable.ic_laptop), t("Kontrol PC (touchpad, keyboard & layar)")) { screen = Screen.Remote } }
+                    item { NavRow(painterResource(R.drawable.ic_folder), t("File diterima")) { openDownloads(ctx) } }
+                    item { NavRow(painterResource(R.drawable.ic_clip), t("Clipboard")) { screen = Screen.Clipboard } }
+                    item { NavRow(painterResource(R.drawable.ic_chat), t("Pesan & aktivitas")) { screen = Screen.Messages } }
+                    item { NavRow(painterResource(R.drawable.ic_language), "Bahasa · Language") { langOpen = true } }
                 }
                 Screen.Recent -> {
-                    if (s.history.isEmpty()) item { EmptyText("Belum ada clipboard atau file") }
+                    if (s.history.isEmpty()) item { EmptyText(t("Belum ada clipboard atau file")) }
                     items(s.history) { HistoryRow(it, pcName(s)) }
                 }
                 Screen.Clipboard -> {
@@ -286,25 +303,38 @@ fun BridgelyScreen() {
                         Button(onClick = { sendClipboard(ctx) }, enabled = s.connected != null, modifier = Modifier.fillMaxWidth()) {
                             Icon(painterResource(R.drawable.ic_clip), contentDescription = null)
                             Spacer(Modifier.width(8.dp))
-                            Text("Kirim clipboard HP ke PC")
+                            Text(t("Kirim clipboard HP ke PC"))
                         }
                     }
                     val clips = s.history.filter { it.clip }
-                    if (clips.isEmpty()) item { EmptyText("Teks yang disalin di PC akan muncul di sini") }
+                    if (clips.isEmpty()) item { EmptyText(t("Teks yang disalin di PC akan muncul di sini")) }
                     items(clips) { HistoryRow(it, pcName(s)) }
                 }
                 Screen.Messages -> {
                     if (s.connected != null) item { MessageCard() }
                     item { ActivityCard(s.log) }
                 }
-                Screen.Remote, Screen.Desktop -> {} // drawn outside the list
+                Screen.Remote, Screen.Scan -> {} // drawn outside the list
                 Screen.Pair -> {
                     item { PairCard(s.peers.isEmpty(), ::scanQr) }
                     if (s.peers.isNotEmpty()) item { TrustedCard(s) }
                 }
             }
         }
+        }
+      }
     }
+}
+
+/** Home → page → scanner: deeper screens come in from the right, going back reverses it. */
+private val Screen.depth get() = when (this) { Screen.Home -> 0; Screen.Scan -> 2; else -> 1 }
+
+/** Material shared-axis X: a short slide with a cross-fade, so pages glide instead of cutting. */
+private fun sharedAxis(from: Int, to: Int): ContentTransform {
+    val dir = if (to >= from) 1 else -1
+    val enter = slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { it * dir / 6 } + fadeIn(tween(210, delayMillis = 90))
+    val exit = slideOutHorizontally(tween(300, easing = FastOutSlowInEasing)) { -it * dir / 6 } + fadeOut(tween(90))
+    return enter togetherWith exit
 }
 
 private fun pcName(s: UiState) = s.connected ?: s.peers.firstOrNull() ?: "PC"
@@ -329,9 +359,9 @@ private fun EmptyText(text: String) {
 private fun RingingBanner() {
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer), shape = RoundedCornerShape(24.dp)) {
         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("PC sedang mencari HP ini", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
+            Text(t("PC sedang mencari HP ini"), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onErrorContainer)
-            Button(onClick = Core::stopRinging) { Text("Hentikan") }
+            Button(onClick = Core::stopRinging) { Text(t("Hentikan")) }
         }
     }
 }
@@ -356,20 +386,26 @@ private fun PcHero(s: UiState) {
             modifier = Modifier.semantics { heading() })
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
             if (s.connected != null) {
-                Icon(painterResource(R.drawable.ic_wifi), contentDescription = "Tersambung", modifier = Modifier.size(18.dp))
+                Icon(painterResource(R.drawable.ic_wifi), contentDescription = t("Tersambung"), modifier = Modifier.size(18.dp))
                 if (s.pc.battery >= 0) {
                     Icon(painterResource(if (s.pc.charging) R.drawable.ic_bolt else R.drawable.ic_battery),
-                        contentDescription = if (s.pc.charging) "Mengisi daya" else "Baterai", modifier = Modifier.size(18.dp))
+                        contentDescription = if (s.pc.charging) t("Mengisi daya") else t("Baterai"), modifier = Modifier.size(18.dp))
                     Text("${s.pc.battery}%", style = MaterialTheme.typography.bodyMedium)
                 }
             }
         }
         Text(
             when {
-                s.connected != null -> "Tersambung"
-                s.lastSeen > 0 -> "Terakhir tersambung " + DateUtils.getRelativeTimeSpanString(s.lastSeen, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
-                s.online -> "Menunggu PC…"
-                else -> "Menyiapkan jaringan…"
+                s.connected != null -> t("Tersambung") + when (s.path) {
+                    PathKind.USB -> " · USB"
+                    PathKind.LAN -> " · LAN"
+                    PathKind.DIRECT -> " · Internet"
+                    PathKind.RELAY -> " · Relay"
+                    null -> ""
+                }
+                s.lastSeen > 0 -> t("Terakhir tersambung ") + DateUtils.getRelativeTimeSpanString(s.lastSeen, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
+                s.online -> t("Menunggu PC…")
+                else -> t("Menyiapkan jaringan…")
             },
             style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp),
         )
@@ -399,10 +435,10 @@ private fun RecentCard(s: UiState, onMore: () -> Unit) {
     Section(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(vertical = 12.dp)) {
             Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Terbaru", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium)
-                if (s.history.size > 3) TextButton(onClick = onMore) { Text("Lihat semua") }
+                Text(t("Terbaru"), Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+                if (s.history.size > 3) TextButton(onClick = onMore) { Text(t("Lihat semua")) }
             }
-            if (s.history.isEmpty()) EmptyText("Clipboard dan file yang dikirim akan muncul di sini")
+            if (s.history.isEmpty()) EmptyText(t("Clipboard dan file yang dikirim akan muncul di sini"))
             s.history.take(3).forEach { HistoryRow(it, pcName(s), inCard = true) }
         }
     }
@@ -420,18 +456,18 @@ private fun HistoryRow(item: HistoryItem, pc: String, inCard: Boolean = false) {
             Column(Modifier.weight(1f).padding(start = 16.dp)) {
                 Text(item.text.replace('\n', ' '), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
                 val what = when {
-                    !item.incoming -> "Dikirim ke $pc"
-                    item.clip -> "Disalin dari $pc"
-                    else -> "Diterima dari $pc"
+                    !item.incoming -> t("Dikirim ke %s").format(pc)
+                    item.clip -> t("Disalin dari %s").format(pc)
+                    else -> t("Diterima dari %s").format(pc)
                 }
                 Text("$what · " + DateUtils.getRelativeTimeSpanString(item.time, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS),
                     style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant, maxLines = 1)
             }
             Box {
-                IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "Pilihan") }
+                IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, contentDescription = t("Pilihan")) }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(text = { Text(if (item.clip) "Salin" else "Buka") }, onClick = { menu = false; open(ctx, item) })
-                    DropdownMenuItem(text = { Text("Hapus dari riwayat") }, onClick = { menu = false; Core.removeHistory(item) })
+                    DropdownMenuItem(text = { Text(if (item.clip) t("Salin") else t("Buka")) }, onClick = { menu = false; open(ctx, item) })
+                    DropdownMenuItem(text = { Text(t("Hapus dari riwayat")) }, onClick = { menu = false; Core.removeHistory(item) })
                 }
             }
         }
@@ -444,7 +480,7 @@ private fun open(ctx: Context, item: HistoryItem) {
     if (item.clip) {
         Core.lastClip = item.text // copying it here is not a new PC clipboard
         ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Bridgely", item.text))
-        if (Build.VERSION.SDK_INT < 33) Toast.makeText(ctx, "Disalin", Toast.LENGTH_SHORT).show()
+        if (Build.VERSION.SDK_INT < 33) Toast.makeText(ctx, t("Disalin"), Toast.LENGTH_SHORT).show()
         return
     }
     val uri = item.uri?.let(Uri::parse) ?: return openDownloads(ctx)
@@ -452,7 +488,7 @@ private fun open(ctx: Context, item: HistoryItem) {
         ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, ctx.contentResolver.getType(uri))
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
     } catch (_: Exception) {
-        Toast.makeText(ctx, "Tidak ada aplikasi untuk membuka file ini", Toast.LENGTH_SHORT).show()
+        Toast.makeText(ctx, t("Tidak ada aplikasi untuk membuka file ini"), Toast.LENGTH_SHORT).show()
     }
 }
 
@@ -474,40 +510,40 @@ private fun PairCard(firstTime: Boolean, onScan: () -> Unit) {
     val c = MaterialTheme.colorScheme
     Section(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(if (firstTime) "Hubungkan ke PC" else "Hubungkan PC lain", style = MaterialTheme.typography.titleMedium, color = c.onSurface)
-            Text("Di Bridgely Windows, klik \"Buat kode pairing\" lalu pindai QR-nya. Setelah itu ketik OTP yang muncul di PC.",
+            Text(if (firstTime) t("Hubungkan ke PC") else t("Hubungkan PC lain"), style = MaterialTheme.typography.titleMedium, color = c.onSurface)
+            Text(t("Di Bridgely Windows, klik \"Buat kode pairing\" lalu pindai QR-nya. Setelah itu ketik OTP yang muncul di PC."),
                 style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant)
             Button(onClick = onScan, modifier = Modifier.fillMaxWidth()) {
                 Icon(Icons.Filled.Search, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
-                Text("Pindai QR")
+                Text(t("Pindai QR"))
             }
             var own by remember { mutableStateOf<String?>(null) }
-            TextButton(onClick = { own = Core.pairCode() }) { Text("Atau tampilkan kode HP ini untuk ditempel di PC") }
+            TextButton(onClick = { own = Core.pairCode() }) { Text(t("Atau tampilkan kode HP ini untuk ditempel di PC")) }
             own?.let { c ->
                 val ctx = LocalContext.current
                 AlertDialog(
                     onDismissRequest = { own = null },
-                    title = { Text("Kode pairing HP") },
+                    title = { Text(t("Kode pairing HP")) },
                     text = { Text(c, style = MaterialTheme.typography.bodySmall) },
                     confirmButton = {
                         TextButton(onClick = {
                             ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Bridgely", c))
                             own = null
-                        }) { Text("Salin") }
+                        }) { Text(t("Salin")) }
                     },
-                    dismissButton = { TextButton(onClick = { own = null }) { Text("Tutup") } },
+                    dismissButton = { TextButton(onClick = { own = null }) { Text(t("Tutup")) } },
                 )
             }
             OutlinedTextField(
                 value = code, onValueChange = { code = it }, singleLine = true,
-                label = { Text("Atau tempel kode pairing") },
+                label = { Text(t("Atau tempel kode pairing")) },
                 // base32 code: keep the keyboard from autocorrecting or capitalizing it
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false, capitalization = KeyboardCapitalization.None),
                 modifier = Modifier.fillMaxWidth(),
                 trailingIcon = {
                     IconButton(onClick = { Core.pair(code); code = "" }, enabled = code.isNotBlank()) {
-                        Icon(Icons.Filled.Check, contentDescription = "Hubungkan")
+                        Icon(Icons.Filled.Check, contentDescription = t("Hubungkan"))
                     }
                 },
             )
@@ -521,15 +557,15 @@ private fun TrustedCard(s: UiState) {
     var forget by remember { mutableStateOf<String?>(null) }
     Section(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(vertical = 12.dp)) {
-            Text("PC tepercaya", Modifier.padding(horizontal = 20.dp, vertical = 8.dp), style = MaterialTheme.typography.titleMedium)
+            Text(t("PC tepercaya"), Modifier.padding(horizontal = 20.dp, vertical = 8.dp), style = MaterialTheme.typography.titleMedium)
             s.peers.forEach { name ->
                 Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(painterResource(R.drawable.ic_laptop), contentDescription = null)
                     Column(Modifier.weight(1f).padding(start = 16.dp)) {
                         Text(name, style = MaterialTheme.typography.bodyLarge)
-                        if (name == s.connected) Text("Tersambung", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                        if (name == s.connected) Text(t("Tersambung"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                     }
-                    TextButton(onClick = { forget = name }) { Text("Lupakan") }
+                    TextButton(onClick = { forget = name }) { Text(t("Lupakan")) }
                 }
             }
         }
@@ -537,10 +573,10 @@ private fun TrustedCard(s: UiState) {
     forget?.let { name ->
         AlertDialog(
             onDismissRequest = { forget = null },
-            title = { Text("Lupakan $name?") },
-            text = { Text("HP ini akan terputus dari $name dan harus dipasangkan ulang (QR + OTP) untuk tersambung lagi.") },
-            confirmButton = { TextButton(onClick = { Core.forget(name); forget = null }) { Text("Lupakan") } },
-            dismissButton = { TextButton(onClick = { forget = null }) { Text("Batal") } },
+            title = { Text(t("Lupakan %s?").format(name)) },
+            text = { Text(t("HP ini akan terputus dari %s dan harus dipasangkan ulang (QR + OTP) untuk tersambung lagi.").format(name)) },
+            confirmButton = { TextButton(onClick = { Core.forget(name); forget = null }) { Text(t("Lupakan")) } },
+            dismissButton = { TextButton(onClick = { forget = null }) { Text(t("Batal")) } },
         )
     }
 }
@@ -551,11 +587,11 @@ private fun OtpDialog(req: OtpRequest) {
     var code by rememberSaveable(req) { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = {},
-        title = { Text("Masukkan OTP") },
+        title = { Text(t("Masukkan OTP")) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Ketik OTP 6 angka yang tampil di ${req.peer}." +
-                    if (req.attemptsLeft < 3) " OTP salah, sisa ${req.attemptsLeft} percobaan." else "")
+                Text(t("Ketik OTP 6 angka yang tampil di %s.").format(req.peer) +
+                    if (req.attemptsLeft < 3) t(" OTP salah, sisa %d percobaan.").format(req.attemptsLeft) else "")
                 OutlinedTextField(
                     value = code, onValueChange = { v -> code = v.filter { it.isDigit() }.take(6) }, singleLine = true,
                     label = { Text("OTP") },
@@ -564,9 +600,9 @@ private fun OtpDialog(req: OtpRequest) {
                 )
             }
         },
-        confirmButton = { TextButton(onClick = { Core.submitOtp(code) }, enabled = code.length == 6) { Text("Hubungkan") } },
+        confirmButton = { TextButton(onClick = { Core.submitOtp(code) }, enabled = code.length == 6) { Text(t("Hubungkan")) } },
         // the PC gives up on its own after 2 minutes
-        dismissButton = { TextButton(onClick = Core::cancelOtp) { Text("Batal") } },
+        dismissButton = { TextButton(onClick = Core::cancelOtp) { Text(t("Batal")) } },
     )
 }
 
@@ -584,23 +620,68 @@ private fun HintCard(title: String, text: String, button: String, intent: Intent
 }
 
 @Composable
-private fun PcMediaCard(m: uniffi.bridgely_proto.MediaInfo) {
+private fun PcMediaCard(m: uniffi.bridgely_proto.MediaInfo, art: android.graphics.Bitmap?) {
     Section(Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(start = if (art != null) 12.dp else 20.dp, end = 8.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (art != null) {
+                Image(art.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop,
+                    modifier = Modifier.size(56.dp).clip(RoundedCornerShape(10.dp)))
+                Spacer(Modifier.width(12.dp))
+            }
             Column(Modifier.weight(1f)) {
-                Text("Diputar di PC · ${m.app}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary,
+                Text(t("Diputar di PC") + " · ${m.app}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(m.title.ifBlank { "Tanpa judul" }, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(m.title.ifBlank { t("Tanpa judul") }, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (m.artist.isNotBlank()) Text(m.artist, style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            IconButton(onClick = { Core.mediaCommand(uniffi.bridgely_proto.MediaCmd.PREVIOUS) }) { Icon(painterResource(R.drawable.ic_prev), contentDescription = "Sebelumnya") }
+            IconButton(onClick = { Core.mediaCommand(uniffi.bridgely_proto.MediaCmd.PREVIOUS) }) { Icon(painterResource(R.drawable.ic_prev), contentDescription = t("Sebelumnya")) }
             FilledTonalIconButton(onClick = { Core.mediaCommand(uniffi.bridgely_proto.MediaCmd.TOGGLE) }) {
-                Icon(painterResource(if (m.playing) R.drawable.ic_pause else R.drawable.ic_play), contentDescription = if (m.playing) "Jeda" else "Putar")
+                Icon(painterResource(if (m.playing) R.drawable.ic_pause else R.drawable.ic_play), contentDescription = if (m.playing) t("Jeda") else t("Putar"))
             }
-            IconButton(onClick = { Core.mediaCommand(uniffi.bridgely_proto.MediaCmd.NEXT) }) { Icon(painterResource(R.drawable.ic_next), contentDescription = "Berikutnya") }
+            IconButton(onClick = { Core.mediaCommand(uniffi.bridgely_proto.MediaCmd.NEXT) }) { Icon(painterResource(R.drawable.ic_next), contentDescription = t("Berikutnya")) }
         }
     }
+}
+
+/** File transfers in progress, also shown as notifications. */
+@Composable
+private fun TransfersCard(list: List<Transfer>) {
+    Section(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            list.forEach { tr ->
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(t(if (tr.incoming) "Menerima dari PC" else "Mengirim ke PC") + " · ${(tr.progress * 100).toInt()}%",
+                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    Text(tr.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    LinearProgressIndicator(progress = { tr.progress }, modifier = Modifier.fillMaxWidth())
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LanguageDialog(onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(t("Bahasa")) },
+        text = {
+            Column {
+                listOf(false to "Bahasa Indonesia", true to "English").forEach { (en, label) ->
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { Lang.set(ctx, en); onClose() }.padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = Lang.en == en, onClick = { Lang.set(ctx, en); onClose() })
+                        Text(label)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text(t("Tutup")) } },
+    )
 }
 
 @Composable
@@ -610,11 +691,11 @@ private fun MessageCard() {
         Row(Modifier.padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
                 value = text, onValueChange = { text = it },
-                placeholder = { Text("Kirim pesan ke PC") },
+                placeholder = { Text(t("Kirim pesan ke PC")) },
                 modifier = Modifier.weight(1f),
             )
             IconButton(onClick = { Core.sendText(text.trim()); text = "" }, enabled = text.isNotBlank()) {
-                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Kirim pesan")
+                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = t("Kirim pesan"))
             }
         }
     }
@@ -625,12 +706,12 @@ private fun ActivityCard(log: List<LogLine>) {
     val c = MaterialTheme.colorScheme
     Section(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Aktivitas", style = MaterialTheme.typography.titleMedium, color = c.onSurface)
-            if (log.isEmpty()) Text("Belum ada aktivitas", color = c.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            Text(t("Aktivitas"), style = MaterialTheme.typography.titleMedium, color = c.onSurface)
+            if (log.isEmpty()) Text(t("Belum ada aktivitas"), color = c.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
             log.takeLast(50).reversed().forEach { line ->
                 Row(verticalAlignment = Alignment.Top) {
                     Text(line.time, style = MaterialTheme.typography.labelSmall, color = c.onSurfaceVariant, modifier = Modifier.width(44.dp).padding(top = 2.dp))
-                    if (line.error) Icon(Icons.Filled.Warning, contentDescription = "Kesalahan", tint = c.error, modifier = Modifier.size(16.dp).padding(end = 4.dp))
+                    if (line.error) Icon(Icons.Filled.Warning, contentDescription = t("Kesalahan"), tint = c.error, modifier = Modifier.size(16.dp).padding(end = 4.dp))
                     Text(
                         (if (line.incoming || line.error) "" else "→ ") + line.text,
                         style = MaterialTheme.typography.bodyMedium,

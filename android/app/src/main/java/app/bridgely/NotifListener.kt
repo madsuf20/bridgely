@@ -20,6 +20,7 @@ import androidx.core.app.NotificationManagerCompat
 import uniffi.bridgely_ffi.blake3Hex
 import uniffi.bridgely_proto.AppMsg
 import uniffi.bridgely_proto.MediaCmd
+import kotlinx.coroutines.launch
 import uniffi.bridgely_proto.MediaInfo
 import uniffi.bridgely_proto.Notification as PhoneNotif
 import java.io.ByteArrayOutputStream
@@ -68,6 +69,7 @@ class NotifListener : NotificationListenerService() {
     fun resendAll() {
         val active = try { activeNotifications } catch (_: SecurityException) { null } ?: return
         active.sortedBy { it.postTime }.forEach { sbn -> toMsg(sbn)?.let(Core::send) }
+        artKey = null // the PC may have lost it: send the cover again
         sendMedia()
     }
 
@@ -140,9 +142,12 @@ class NotifListener : NotificationListenerService() {
         sendMedia()
     }
 
+    private var artKey: String? = null
+
     private fun sendMedia() {
         val c = media
         val m = c?.metadata
+        sendArt(m)
         Core.send(AppMsg.Media(
             if (c == null || m == null) MediaInfo(false, "", "", "", false)
             else MediaInfo(
@@ -152,6 +157,22 @@ class NotifListener : NotificationListenerService() {
                 c.playbackState?.state == PlaybackState.STATE_PLAYING,
             )
         ))
+    }
+
+    /** The cover once per track, as a JPEG of at most 300 px (empty: none). */
+    private fun sendArt(m: MediaMetadata?) {
+        val key = m?.let { it.getString(MediaMetadata.METADATA_KEY_TITLE) + "|" + it.getString(MediaMetadata.METADATA_KEY_ARTIST) }
+        if (key == artKey) return
+        artKey = key
+        val bmp = m?.let { it.getBitmap(MediaMetadata.METADATA_KEY_ART) ?: it.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) ?: it.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON) }
+        Core.io.launch {
+            val jpeg = bmp?.let {
+                val s = 300f / maxOf(it.width, it.height)
+                val small = if (s < 1f) android.graphics.Bitmap.createScaledBitmap(it, (it.width * s).toInt().coerceAtLeast(1), (it.height * s).toInt().coerceAtLeast(1), true) else it
+                java.io.ByteArrayOutputStream().also { o -> small.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, o) }.toByteArray()
+            } ?: ByteArray(0)
+            Core.send(AppMsg.MediaArt(jpeg))
+        }
     }
 
     fun mediaCommand(cmd: MediaCmd) {

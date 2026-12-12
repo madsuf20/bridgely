@@ -42,8 +42,8 @@ class BridgelyService : Service() {
         Core.start(this)
         scope.launch {
             Core.state.collect { s ->
-                val text = s.connected?.let { "Tersambung ke $it" }
-                    ?: if (s.peers.isEmpty()) "Belum ada perangkat" else "Menunggu ${s.peers.joinToString()}"
+                val text = s.connected?.let { t("Tersambung ke %s").format(it) }
+                    ?: if (s.peers.isEmpty()) t("Belum ada perangkat") else t("Menunggu %s").format(s.peers.joinToString())
                 getSystemService(NotificationManager::class.java).notify(1, notification(text))
             }
         }
@@ -88,7 +88,7 @@ class ShareActivity : ComponentActivity() {
         BridgelyService.start(this)
         Core.start(this)
         if (Core.state.value.connected == null) {
-            Toast.makeText(this, "Bridgely belum tersambung ke PC", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, t("Bridgely belum tersambung ke PC"), Toast.LENGTH_SHORT).show()
             finish()
             return
         }
@@ -106,7 +106,7 @@ class ShareActivity : ComponentActivity() {
                 uris.isNotEmpty() -> Core.sendUris(this@ShareActivity, uris)?.join()
                 !text.isNullOrBlank() -> Core.sendText(text)
             }
-            Toast.makeText(this@ShareActivity, "Dikirim ke $peer", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this@ShareActivity, t("Dikirim ke %s").format(peer), Toast.LENGTH_SHORT).show()
             finish()
         }
     }
@@ -121,9 +121,9 @@ class ClipSendActivity : ComponentActivity() {
         val clip = getSystemService(ClipboardManager::class.java).primaryClip
         val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
         val msg = when {
-            Core.state.value.connected == null -> "Bridgely belum tersambung ke PC"
-            text.isEmpty() -> "Clipboard kosong"
-            else -> { Core.sendClipboard(text); "Clipboard dikirim ke PC" }
+            Core.state.value.connected == null -> t("Bridgely belum tersambung ke PC")
+            text.isEmpty() -> t("Clipboard kosong")
+            else -> { Core.sendClipboard(text); t("Clipboard dikirim ke PC") }
         }
         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
         finish()

@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use anyhow::Result;
 use windows::Data::Xml::Dom::XmlDocument;
 use windows::Foundation::{IPropertyValue, TypedEventHandler};
-use windows::UI::Notifications::{ToastActivatedEventArgs, ToastNotification, ToastNotificationManager, ToastNotifier};
+use windows::UI::Notifications::{NotificationData, ToastActivatedEventArgs, ToastNotification, ToastNotificationManager, ToastNotifier};
 use windows::Win32::System::Registry::*;
 use windows::core::{HSTRING, IInspectable, Interface, PCWSTR};
 
@@ -111,10 +111,36 @@ impl Toasts {
         }
         xml += "</actions></toast>";
 
+        self.show_xml(t.tag, &xml, None, on_activate)
+    }
+
+    /// A file transfer toast with a progress bar; later calls with the same tag update it in place
+    /// (a dismissed one stays away until the next transfer).
+    pub fn progress(&self, tag: &str, fresh: bool, title: &str, file: &str, value: f64, status: &str, on_activate: OnActivate) -> Result<()> {
+        let data = NotificationData::new()?;
+        let values = data.Values()?;
+        values.Insert(&HSTRING::from("value"), &HSTRING::from(format!("{:.3}", value.clamp(0.0, 1.0))))?;
+        values.Insert(&HSTRING::from("status"), &HSTRING::from(status))?;
+        if !fresh {
+            self.notifier.UpdateWithTagAndGroup(&data, &HSTRING::from(tag), &HSTRING::from(GROUP))?;
+            return Ok(());
+        }
+        let xml = format!(
+            r#"<toast launch="open|4"><visual><binding template="ToastGeneric"><text>{}</text><progress title="{}" value="{{value}}" status="{{status}}"/></binding></visual></toast>"#,
+            esc(title),
+            esc(file)
+        );
+        self.show_xml(tag, &xml, Some(data), on_activate)
+    }
+
+    fn show_xml(&self, tag: &str, xml: &str, data: Option<NotificationData>, on_activate: OnActivate) -> Result<()> {
         let doc = XmlDocument::new()?;
         doc.LoadXml(&HSTRING::from(xml))?;
         let toast = ToastNotification::CreateToastNotification(&doc)?;
-        toast.SetTag(&HSTRING::from(t.tag))?;
+        if let Some(d) = data {
+            toast.SetData(&d)?;
+        }
+        toast.SetTag(&HSTRING::from(tag))?;
         toast.SetGroup(&HSTRING::from(GROUP))?;
         toast.Activated(&TypedEventHandler::<ToastNotification, IInspectable>::new(move |_, args| {
             if let Some(args) = args.as_ref() {
@@ -136,7 +162,7 @@ impl Toasts {
         if live.len() > 300 {
             live.clear();
         }
-        live.insert(t.tag.to_string(), toast);
+        live.insert(tag.to_string(), toast);
         Ok(())
     }
 

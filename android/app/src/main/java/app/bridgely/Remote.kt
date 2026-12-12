@@ -1,5 +1,35 @@
 package app.bridgely
 
+import android.content.pm.ActivityInfo
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconToggleButton
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import kotlinx.coroutines.delay
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.platform.LocalDensity
+import android.view.TextureView
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -110,57 +140,125 @@ private fun Modifier.touchpad(): Modifier = pointerInput(Unit) {
     }
 }
 
+/**
+ * Kontrol PC: the touchpad with a keyboard field and shortcut keys. The PC screen itself
+ * (the laptop icon in the top bar) opens full screen, see [PcFullscreen].
+ */
 @Composable
 fun RemoteScreen(pad: PaddingValues, connected: Boolean) {
     var dragging by remember { mutableStateOf(false) }
-    // typed text is forwarded as it changes: added characters as text, removed ones as Backspace
-    var field by remember { mutableStateOf(TextFieldValue("")) }
     Column(
-        Modifier.fillMaxSize().padding(pad).padding(horizontal = 16.dp).imePadding(),
+        Modifier.fillMaxSize().padding(pad).imePadding(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (!connected) Text("Belum tersambung ke PC.", color = MaterialTheme.colorScheme.error)
-        Box(
-            Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(24.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh).touchpad(),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                "Geser 1 jari: gerakkan kursor · Ketuk: klik\nGeser 2 jari: scroll · Ketuk 2 jari: klik kanan",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(24.dp),
-            )
+        if (!connected) Text(t("Belum tersambung ke PC."), color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 16.dp))
+        Column(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(
+                Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(24.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh).touchpad(),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    t("Geser 1 jari: gerakkan kursor · Ketuk: klik\nGeser 2 jari: scroll · Ketuk 2 jari: klik kanan"),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(24.dp),
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledTonalButton(onClick = { RemoteInput.click(MouseButton.LEFT) }, Modifier.weight(1f).height(56.dp)) { Text(t("Kiri")) }
+                FilterChip(
+                    selected = dragging,
+                    onClick = { dragging = !dragging; RemoteInput.button(MouseButton.LEFT, dragging) },
+                    label = { Text(t("Tahan")) },
+                    modifier = Modifier.height(56.dp),
+                )
+                FilledTonalButton(onClick = { RemoteInput.click(MouseButton.RIGHT) }, Modifier.weight(1f).height(56.dp)) { Text(t("Kanan")) }
+            }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilledTonalButton(onClick = { RemoteInput.click(MouseButton.LEFT) }, Modifier.weight(1f).height(56.dp)) { Text("Kiri") }
-            FilterChip(
-                selected = dragging,
-                onClick = { dragging = !dragging; RemoteInput.button(MouseButton.LEFT, dragging) },
-                label = { Text("Tahan") },
-                modifier = Modifier.height(56.dp),
-            )
-            FilledTonalButton(onClick = { RemoteInput.click(MouseButton.RIGHT) }, Modifier.weight(1f).height(56.dp)) { Text("Kanan") }
-        }
-        OutlinedTextField(
-            value = field,
-            onValueChange = { v ->
-                val old = field.text
-                val common = old.commonPrefixWith(v.text).length
-                repeat(old.length - common) { RemoteInput.key(Key.BACKSPACE) }
-                if (v.text.length > common) RemoteInput.text(v.text.substring(common))
-                field = v.copy(selection = TextRange(v.text.length))
-            },
-            label = { Text("Ketik ke PC") },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, imeAction = ImeAction.Send),
-            keyboardActions = KeyboardActions(onSend = { RemoteInput.key(Key.ENTER); field = TextFieldValue("") }),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        TypeField(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(Key.ESCAPE to "Esc", Key.TAB to "Tab", Key.ENTER to "Enter", Key.BACKSPACE to "⌫", Key.LEFT to "←", Key.UP to "↑",
                 Key.DOWN to "↓", Key.RIGHT to "→", Key.WINDOWS to "Win", Key.ALT_TAB to "Alt+Tab", Key.COPY to "Ctrl+C", Key.PASTE to "Ctrl+V",
-                Key.VOLUME_UP to "Vol+", Key.VOLUME_DOWN to "Vol−", Key.MUTE to "Mute").forEach { (k, label) ->
+                Key.DELETE to "Del", Key.VOLUME_UP to "Vol+", Key.VOLUME_DOWN to "Vol−", Key.MUTE to "Mute").forEach { (k, label) ->
                 OutlinedButton(onClick = { RemoteInput.key(k) }) { Text(label) }
+            }
+        }
+    }
+}
+
+/** Typed text goes to the PC as it changes: added characters as text, removed ones as Backspace. */
+@Composable
+private fun TypeField(modifier: Modifier, focus: FocusRequester? = null) {
+    var field by remember { mutableStateOf(TextFieldValue("")) }
+    OutlinedTextField(
+        value = field,
+        onValueChange = { v ->
+            val old = field.text
+            val common = old.commonPrefixWith(v.text).length
+            repeat(old.length - common) { RemoteInput.key(Key.BACKSPACE) }
+            if (v.text.length > common) RemoteInput.text(v.text.substring(common))
+            field = v.copy(selection = TextRange(v.text.length))
+        },
+        label = { Text(t("Ketik ke PC")) },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, imeAction = ImeAction.Send),
+        keyboardActions = KeyboardActions(onSend = { RemoteInput.key(Key.ENTER); field = TextFieldValue("") }),
+        modifier = if (focus != null) modifier.focusRequester(focus) else modifier,
+    )
+}
+
+/**
+ * Remote desktop: the PC screen over the whole phone screen, system bars hidden. The small bar
+ * on top (back, keyboard, leave) hides itself after a few seconds; the tab at the top edge
+ * brings it back.
+ */
+@Composable
+fun PcFullscreen(onExit: () -> Unit) {
+    BackHandler(onBack = onExit)
+    val activity = LocalActivity.current
+    val view = LocalView.current
+    DisposableEffect(activity) {
+        val bars = activity?.window?.let { WindowCompat.getInsetsController(it, view) }
+        bars?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        bars?.hide(WindowInsetsCompat.Type.systemBars())
+        onDispose { bars?.show(WindowInsetsCompat.Type.systemBars()) }
+    }
+    var bar by remember { mutableStateOf(true) }
+    var typing by remember { mutableStateOf(false) }
+    LaunchedEffect(bar, typing) {
+        if (bar && !typing) { delay(3000); bar = false }
+    }
+    val c = MaterialTheme.colorScheme
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        PcView(connected = true)
+        AnimatedVisibility(!bar, Modifier.align(Alignment.TopCenter), enter = fadeIn(), exit = fadeOut()) {
+            // pull tab: wide enough to hit, thin enough to stay out of the way
+            Box(
+                Modifier.size(width = 96.dp, height = 24.dp).clickable(onClickLabel = t("Tampilkan kontrol")) { bar = true },
+                contentAlignment = Alignment.TopCenter,
+            ) {
+                Box(Modifier.padding(top = 6.dp).size(width = 48.dp, height = 5.dp).clip(RoundedCornerShape(3.dp)).background(Color.White.copy(alpha = 0.55f)))
+            }
+        }
+        AnimatedVisibility(
+            bar, Modifier.align(Alignment.TopCenter),
+            enter = slideInVertically { -it } + fadeIn(), exit = slideOutVertically { -it } + fadeOut(),
+        ) {
+            Surface(shape = RoundedCornerShape(bottomStart = 16.dp, bottomEnd = 16.dp), color = c.surfaceContainer.copy(alpha = 0.92f)) {
+                Row(Modifier.padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onExit) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = t("Kembali")) }
+                    IconToggleButton(checked = typing, onCheckedChange = { typing = it }) {
+                        Text("⌨", style = MaterialTheme.typography.titleLarge)
+                    }
+                    IconButton(onClick = onExit) { Icon(painterResource(R.drawable.ic_laptop), contentDescription = t("Tampilkan touchpad")) }
+                }
+            }
+        }
+        if (typing) {
+            val focus = remember { FocusRequester() }
+            LaunchedEffect(Unit) { focus.requestFocus() }
+            Surface(Modifier.align(Alignment.BottomCenter).fillMaxWidth().imePadding(), color = c.surfaceContainer.copy(alpha = 0.92f)) {
+                TypeField(Modifier.fillMaxWidth().padding(12.dp), focus)
             }
         }
     }
@@ -169,87 +267,82 @@ fun RemoteScreen(pad: PaddingValues, connected: Boolean) {
 /**
  * The PC screen on the phone. Tap = click, long press = right click, drag = move with the
  * left button held, two fingers = scroll. Positions map onto the PC screen as absolute moves.
+ * The stream runs only while this is shown.
  */
 @Composable
-fun DesktopScreen(pad: PaddingValues, connected: Boolean) {
+private fun PcView(connected: Boolean) {
     val screen by Core.pcScreen.collectAsStateWithLifecycle()
+    // the PC screen is wide: turn the phone sideways while it is shown
+    val activity = LocalActivity.current
+    DisposableEffect(activity) {
+        val before = activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        onDispose { activity?.requestedOrientation = before }
+    }
     DisposableEffect(connected) {
         if (connected) Core.pcScreen(true)
         onDispose { if (connected) Core.pcScreen(false) }
     }
-    var field by remember { mutableStateOf(TextFieldValue("")) }
-    Column(Modifier.fillMaxSize().padding(pad).imePadding(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        BoxWithConstraints(Modifier.fillMaxWidth().weight(1f).background(Color.Black), contentAlignment = Alignment.Center) {
-            val frame = screen.frame
-            if (frame == null) {
-                Text(if (!connected) "Belum tersambung ke PC." else screen.status.ifEmpty { "Menunggu layar PC…" }, color = Color.White)
-            } else {
-                // the image is fitted into the box; touches are mapped through the same rectangle
-                val boxW = constraints.maxWidth.toFloat()
-                val boxH = constraints.maxHeight.toFloat()
-                val scale = minOf(boxW / frame.width, boxH / frame.height)
-                val w = frame.width * scale
-                val h = frame.height * scale
-                val left = (boxW - w) / 2
-                val top = (boxH - h) / 2
-                fun at(o: Offset) = RemoteInput.moveTo((o.x - left) / w, (o.y - top) / h)
-                Image(frame.asImageBitmap(), contentDescription = "Layar PC", contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize().pointerInput(w, h) {
-                        awaitEachGesture {
-                            val down = awaitFirstDown()
-                            at(down.position)
-                            var dragging = false
-                            var fingers = 1
-                            var scrollRest = 0f
-                            val longPress = down.uptimeMillis + 500
-                            var travelled = 0f
-                            do {
-                                val ev = awaitPointerEvent()
-                                val pressed = ev.changes.filter { it.pressed }
-                                if (pressed.isEmpty()) break
-                                fingers = maxOf(fingers, pressed.size)
-                                val d = pressed.map { it.positionChange() }.reduce { a, b -> a + b } / pressed.size.toFloat()
-                                travelled += hypot(d.x, d.y)
-                                if (pressed.size >= 2) {
-                                    scrollRest += d.y * 4f
-                                    val notch = scrollRest.roundToInt()
-                                    if (abs(notch) >= 30) { RemoteInput.scroll(0, notch); scrollRest -= notch }
-                                } else if (fingers == 1 && travelled > TAP_SLOP) {
-                                    if (!dragging) { dragging = true; RemoteInput.button(MouseButton.LEFT, true) }
-                                    at(pressed[0].position)
-                                }
-                                ev.changes.forEach { it.consume() }
-                            } while (true)
-                            val upAt = currentEvent.changes.firstOrNull()?.uptimeMillis ?: down.uptimeMillis
-                            when {
-                                dragging -> RemoteInput.button(MouseButton.LEFT, false)
-                                fingers >= 2 -> {}
-                                upAt >= longPress -> RemoteInput.click(MouseButton.RIGHT)
-                                else -> RemoteInput.click(MouseButton.LEFT)
+    BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+        val frame = screen.frame
+        val size = frame?.let { it.width to it.height } ?: (screen.videoW to screen.videoH).takeIf { it.first > 0 }
+        if (size == null) {
+            Text(if (!connected) t("Belum tersambung ke PC.") else t(screen.status.ifEmpty { t("Menunggu layar PC…") }), color = Color.White)
+        } else {
+            // the image is fitted into the box; touches are mapped through the same rectangle
+            val boxW = constraints.maxWidth.toFloat()
+            val boxH = constraints.maxHeight.toFloat()
+            val scale = minOf(boxW / size.first, boxH / size.second)
+            val w = size.first * scale
+            val h = size.second * scale
+            val left = (boxW - w) / 2
+            val top = (boxH - h) / 2
+            fun at(o: Offset) = RemoteInput.moveTo((o.x - left) / w, (o.y - top) / h)
+            val gestures = Modifier.fillMaxSize().pointerInput(w, h) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown()
+                        at(down.position)
+                        var dragging = false
+                        var fingers = 1
+                        var scrollRest = 0f
+                        val longPress = down.uptimeMillis + 500
+                        var travelled = 0f
+                        do {
+                            val ev = awaitPointerEvent()
+                            val pressed = ev.changes.filter { it.pressed }
+                            if (pressed.isEmpty()) break
+                            fingers = maxOf(fingers, pressed.size)
+                            val d = pressed.map { it.positionChange() }.reduce { a, b -> a + b } / pressed.size.toFloat()
+                            travelled += hypot(d.x, d.y)
+                            if (pressed.size >= 2) {
+                                scrollRest += d.y * 4f
+                                val notch = scrollRest.roundToInt()
+                                if (abs(notch) >= 30) { RemoteInput.scroll(0, notch); scrollRest -= notch }
+                            } else if (fingers == 1 && travelled > TAP_SLOP) {
+                                if (!dragging) { dragging = true; RemoteInput.button(MouseButton.LEFT, true) }
+                                at(pressed[0].position)
                             }
+                            ev.changes.forEach { it.consume() }
+                        } while (true)
+                        val upAt = currentEvent.changes.firstOrNull()?.uptimeMillis ?: down.uptimeMillis
+                        when {
+                            dragging -> RemoteInput.button(MouseButton.LEFT, false)
+                            fingers >= 2 -> {}
+                            upAt >= longPress -> RemoteInput.click(MouseButton.RIGHT)
+                            else -> RemoteInput.click(MouseButton.LEFT)
                         }
-                    })
-            }
-        }
-        OutlinedTextField(
-            value = field,
-            onValueChange = { v ->
-                val old = field.text
-                val common = old.commonPrefixWith(v.text).length
-                repeat(old.length - common) { RemoteInput.key(Key.BACKSPACE) }
-                if (v.text.length > common) RemoteInput.text(v.text.substring(common))
-                field = v.copy(selection = TextRange(v.text.length))
-            },
-            label = { Text("Ketik ke PC") },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, imeAction = ImeAction.Send),
-            keyboardActions = KeyboardActions(onSend = { RemoteInput.key(Key.ENTER); field = TextFieldValue("") }),
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-        )
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(Key.ESCAPE to "Esc", Key.WINDOWS to "Win", Key.ALT_TAB to "Alt+Tab", Key.COPY to "Ctrl+C", Key.PASTE to "Ctrl+V",
-                Key.DELETE to "Del").forEach { (k, label) ->
-                OutlinedButton(onClick = { RemoteInput.key(k) }) { Text(label) }
+                    }
+                }
+            if (frame != null) {
+                Image(frame.asImageBitmap(), contentDescription = t("Layar PC"), contentScale = ContentScale.Fit, modifier = gestures)
+            } else {
+                val d = LocalDensity.current
+                AndroidView(
+                    factory = { ctx -> TextureView(ctx).apply { surfaceTextureListener = PcVideo.listener } },
+                    modifier = Modifier.size(with(d) { w.toDp() }, with(d) { h.toDp() }),
+                )
+                // above the video view, which would otherwise take the touches
+                Box(gestures.semantics { contentDescription = t("Layar PC") })
             }
         }
     }

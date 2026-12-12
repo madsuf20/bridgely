@@ -6,6 +6,12 @@ use std::time::Duration;
 use bridgely_core::proto::{AppMsg, Codec, InputEvent, MouseButton, ScreenFormat};
 use bridgely_core::{Config, Event, Node, Platform};
 
+/// What the nodes report as free disk space (a fn pointer can't capture).
+static FREE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
+fn free(_: &std::path::Path) -> Option<u64> {
+    Some(FREE.load(std::sync::atomic::Ordering::SeqCst))
+}
+
 fn node(root: &std::path::Path, name: &str, auto_accept: bool) -> (Node, Receiver<Event>) {
     let (tx, rx) = channel();
     let cfg = Config {
@@ -15,6 +21,7 @@ fn node(root: &std::path::Path, name: &str, auto_accept: bool) -> (Node, Receive
         platform: Platform::Other,
         key_protector: None,
         auto_accept_files: auto_accept,
+        free_space: Some(free),
     };
     (Node::start(cfg, move |e| drop(tx.send(e))).unwrap(), rx)
 }
@@ -120,6 +127,17 @@ fn pair_message_files_screen_forget() {
     let got = std::fs::read(root.join("hp-downloads").join("besar.bin")).unwrap();
     assert!(got == data, "file differs after resume");
     wait(&pc_rx, "big sent", |e| matches!(e, Event::FileSent { id: x, .. } if *x == id));
+    // received files carry the Mark of the Web, so Windows warns before running them
+    #[cfg(windows)]
+    assert!(std::fs::read_to_string(root.join("hp-downloads").join("besar.bin:Zone.Identifier")).unwrap().contains("ZoneId=3"));
+
+    // an offer that would fill the disk is refused even with auto-accept
+    FREE.store(1 << 20, std::sync::atomic::Ordering::SeqCst);
+    let id = pc.send_file(small.clone());
+    let Event::FileFailed { reason, .. } = wait(&hp_rx, "no room", |e| matches!(e, Event::FileFailed { id: x, .. } if *x == id)) else { unreachable!() };
+    assert!(reason.contains("ruang disk"), "{reason}");
+    wait(&pc_rx, "refused for room", |e| matches!(e, Event::FileFailed { id: x, .. } if *x == id));
+    FREE.store(u64::MAX, std::sync::atomic::Ordering::SeqCst);
 
     // screen stream
     let tx = hp.open_screen(ScreenFormat { codec: Codec::Jpeg, width: 4, height: 2 }).unwrap();

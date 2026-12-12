@@ -25,6 +25,26 @@ pub fn current() -> MediaInfo {
     get().unwrap_or(none)
 }
 
+/// Cover of what plays now, as a JPEG of at most 300 px (None: no cover or nothing plays).
+pub fn art() -> Option<Vec<u8>> {
+    use windows::Storage::Streams::{DataReader, InputStreamOptions};
+    let get = || -> windows::core::Result<Vec<u8>> {
+        let s = manager()?.GetCurrentSession()?;
+        let stream = s.TryGetMediaPropertiesAsync()?.join()?.Thumbnail()?.OpenReadAsync()?.join()?;
+        let size = stream.Size()?.min(8 << 20) as u32;
+        let reader = DataReader::CreateDataReader(&stream)?;
+        reader.SetInputStreamOptions(InputStreamOptions::ReadAhead)?;
+        let n = reader.LoadAsync(size)?.join()?;
+        let mut buf = vec![0u8; n as usize];
+        reader.ReadBytes(&mut buf)?;
+        Ok(buf)
+    };
+    let img = image::load_from_memory(&get().ok()?).ok()?.thumbnail(300, 300).to_rgb8();
+    let mut out = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 85).encode_image(&img).ok()?;
+    Some(out)
+}
+
 pub fn command(cmd: MediaCmd) {
     let run = || -> windows::core::Result<bool> {
         let s = manager()?.GetCurrentSession()?;

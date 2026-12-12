@@ -40,11 +40,13 @@ import uniffi.bridgely_ffi.BridgeException
 import uniffi.bridgely_ffi.KeyStore
 import uniffi.bridgely_ffi.Listener
 import uniffi.bridgely_proto.AppMsg
+import uniffi.bridgely_proto.Codec
 import uniffi.bridgely_proto.DeviceStatus
 import uniffi.bridgely_proto.InputEvent
 import uniffi.bridgely_proto.MediaCmd
 import uniffi.bridgely_proto.MediaInfo
 import uniffi.bridgely_proto.NotifAction
+import uniffi.bridgely_proto.PathKind
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.time.LocalTime
@@ -130,12 +132,20 @@ data class UiState(
     val otpShow: Pair<String, String>? = null,
     /** Sending this phone's screen to the PC. */
     val mirroring: Boolean = false,
+    /** Cover of what plays on the PC. */
+    val pcArt: Bitmap? = null,
+    /** How the link to the PC runs (LAN, USB, internet, relay). */
+    val path: PathKind? = null,
+    /** File transfers in progress, newest first. */
+    val transfers: List<Transfer> = emptyList(),
 )
+
+data class Transfer(val id: ULong, val name: String, val progress: Float, val incoming: Boolean)
 
 data class OtpRequest(val peer: String, val attemptsLeft: Int)
 
-/** The PC screen (remote desktop) as it arrives. */
-data class PcScreen(val frame: Bitmap? = null, val status: String = "")
+/** The PC screen (remote desktop) as it arrives: JPEG frames, or H.264 of this size shown by PcVideo. */
+data class PcScreen(val frame: Bitmap? = null, val status: String = "", val videoW: Int = 0, val videoH: Int = 0)
 
 /** Process-wide owner of the Rust node. The foreground service keeps the process alive. */
 object Core {
@@ -157,14 +167,17 @@ object Core {
     @Volatile var lastClip = ""
 
     const val MESSAGES_CHANNEL = "messages"
+    const val TRANSFERS_CHANNEL = "transfers"
 
     @Synchronized
     fun start(context: Context) {
         if (bridge != null) return
         app = context.applicationContext
-        NotificationManagerCompat.from(app).createNotificationChannel(
-            NotificationChannel(MESSAGES_CHANNEL, "Pesan dari PC", NotificationManager.IMPORTANCE_HIGH)
-        )
+        Lang.load(app)
+        NotificationManagerCompat.from(app).createNotificationChannels(listOf(
+            NotificationChannel(MESSAGES_CHANNEL, t("Pesan dari PC"), NotificationManager.IMPORTANCE_HIGH),
+            NotificationChannel(TRANSFERS_CHANNEL, t("Transfer file"), NotificationManager.IMPORTANCE_LOW),
+        ))
         NativeInit.initAndroid(app)
         val name = Settings.Global.getString(app.contentResolver, Settings.Global.DEVICE_NAME) ?: Build.MODEL
         outgoingDir().deleteRecursively()
@@ -193,6 +206,7 @@ object Core {
                 }
             }, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
             Phone.watchCalls(app)
+            PhoneCtl.watch(app)
             refresh()
         } catch (e: Exception) {
             note("Gagal memulai: ${e.message}", incoming = false, error = true)
@@ -205,6 +219,7 @@ object Core {
     }
 
     fun note(text: String, incoming: Boolean, error: Boolean = false) {
+        android.util.Log.println(if (error) android.util.Log.WARN else android.util.Log.INFO, "Bridgely", text)
         val line = LogLine(LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm")), text, incoming, error)
         _state.update { it.copy(log = (it.log + line).takeLast(200)) }
     }
@@ -234,27 +249,49 @@ object Core {
                 send(AppMsg.Sync)
             }
             is BridgeEvent.Disconnected -> {
-                _state.update { it.copy(connected = null, pcMedia = null, lastSeen = System.currentTimeMillis()) }
+                _state.update { it.copy(connected = null, pcMedia = null, pcArt = null, path = null, lastSeen = System.currentTimeMillis()) }
                 prefs().edit().putLong("lastSeen", System.currentTimeMillis()).apply()
                 note("Terputus dari ${e.peer}", incoming = true)
                 Mirror.stop(app)
-                _pcScreen.value = PcScreen(status = "Terputus")
+                PcVideo.stop()
+                _pcScreen.value = PcScreen(status = t("Terputus"))
             }
             is BridgeEvent.App -> onApp(e.msg)
             is BridgeEvent.FileOffer -> bridge?.answerFile(e.id, true)
-            is BridgeEvent.FileReceived -> publishDownload(File(e.path))
+            is BridgeEvent.FileReceived -> {
+                transferDone(e.id, e.name, t("Diterima di Download/Bridgely"))
+                publishDownload(File(e.path))
+            }
             is BridgeEvent.FileSent -> {
+                transferDone(e.id, e.name, t("Terkirim ke PC"))
                 note("File terkirim: ${e.name}", incoming = false)
                 addHistory(HistoryItem(clip = false, text = e.name, incoming = false, time = System.currentTimeMillis()))
             }
-            is BridgeEvent.FileFailed -> note("File ${e.name} gagal: ${e.reason}", incoming = e.incoming, error = true)
-            is BridgeEvent.FileProgress -> {}
-            is BridgeEvent.ScreenStarted -> _pcScreen.update { it.copy(status = "") }
-            is BridgeEvent.ScreenFrame -> {
-                // the PC sends standalone JPEGs; a frame that fails to decode is just skipped
-                BitmapFactory.decodeByteArray(e.data, 0, e.data.size)?.let { bmp -> _pcScreen.update { it.copy(frame = bmp) } }
+            is BridgeEvent.FileFailed -> {
+                transferDone(e.id, e.name, t("Gagal") + ": " + e.reason)
+                note("File ${e.name} gagal: ${e.reason}", incoming = e.incoming, error = true)
             }
-            is BridgeEvent.ScreenEnded -> _pcScreen.update { it.copy(status = "Layar PC berhenti") }
+            is BridgeEvent.FileProgress -> transferProgress(e.id, e.name, e.done, e.total, e.incoming)
+            is BridgeEvent.Path -> _state.update { it.copy(path = e.kind) }
+            is BridgeEvent.ScreenStarted -> {
+                val f = e.format
+                if (f.codec == Codec.H264) {
+                    PcVideo.start(f.width.toInt(), f.height.toInt())
+                    _pcScreen.value = PcScreen(videoW = f.width.toInt(), videoH = f.height.toInt())
+                } else {
+                    PcVideo.stop()
+                    _pcScreen.update { it.copy(status = "", videoW = 0, videoH = 0) }
+                }
+            }
+            is BridgeEvent.ScreenFrame -> {
+                if (_pcScreen.value.videoW > 0) PcVideo.frame(e.flags.toInt(), e.data, e.tsUs.toLong())
+                // older PCs send standalone JPEGs; a frame that fails to decode is just skipped
+                else BitmapFactory.decodeByteArray(e.data, 0, e.data.size)?.let { bmp -> _pcScreen.update { it.copy(frame = bmp) } }
+            }
+            is BridgeEvent.ScreenEnded -> {
+                PcVideo.stop()
+                _pcScreen.update { PcScreen(status = t("Layar PC berhenti")) }
+            }
             is BridgeEvent.Error -> {
                 // a failed pairing must not leave the OTP dialog open
                 if (e.message.contains("pairing", ignoreCase = true)) _state.update { it.copy(otpRequest = null) }
@@ -288,13 +325,18 @@ object Core {
                 BitmapFactory.decodeByteArray(m.jpeg, 0, m.jpeg.size)?.let { bmp -> _state.update { it.copy(pc = it.pc.copy(wallpaper = bmp)) } }
             }
             is AppMsg.Media -> _state.update { it.copy(pcMedia = m.media.takeIf { it.active }) }
+            is AppMsg.MediaArt -> {
+                val art = if (m.jpeg.isEmpty()) null else BitmapFactory.decodeByteArray(m.jpeg, 0, m.jpeg.size)
+                _state.update { it.copy(pcArt = art) }
+            }
+            is AppMsg.PhoneControl -> main.post { PhoneCtl.apply(app, m.action) }
             is AppMsg.NotifInvoke -> main.post {
                 when (val a = m.action) {
                     is NotifAction.Dismiss -> listener?.dismiss(m.key)
                     is NotifAction.Button -> listener?.invoke(m.key, a.index.toInt(), null)
                     is NotifAction.Reply -> {
                         val ok = listener?.invoke(m.key, a.index.toInt(), a.text) == true
-                        note(if (ok) "Balasan dari PC terkirim" else "Balasan dari PC gagal: notifikasi sudah hilang", incoming = true, error = !ok)
+                        note(if (ok) t("Balasan dari PC terkirim") else t("Balasan dari PC gagal: notifikasi sudah hilang"), incoming = true, error = !ok)
                     }
                 }
             }
@@ -304,18 +346,21 @@ object Core {
                 if (!m.on) Ringer.stop(app) else try {
                     Ringer.start(app)
                     _state.update { it.copy(ringing = true) }
-                    note("PC membunyikan HP ini", incoming = true)
+                    note(t("PC membunyikan HP ini"), incoming = true)
                 } catch (e: Exception) {
                     note("Gagal membunyikan HP: ${e.message}", incoming = true, error = true)
                 }
             }
             // control only while the user is knowingly sharing the screen (consented this session)
             is AppMsg.Touch -> when {
-                !MirrorService.running -> failed("Kontrol HP", "Layar HP tidak sedang ditampilkan")
-                else -> ControlService.instance?.handle(m.event) ?: failed("Kontrol HP", "Aktifkan layanan aksesibilitas Bridgely di HP")
+                !MirrorService.running -> failed(t("Kontrol HP"), t("Layar HP tidak sedang ditampilkan"))
+                else -> ControlService.instance?.handle(m.event) ?: failed(t("Kontrol HP"), t("Aktifkan layanan aksesibilitas Bridgely di HP"))
             }
             is AppMsg.ScreenRequest -> if (m.start) Mirror.request(app, m.maxSize.toInt(), m.fps.toInt()) else Mirror.stop(app)
-            is AppMsg.ScreenStopped -> _pcScreen.update { it.copy(status = m.reason) }
+            is AppMsg.ScreenStopped -> {
+                PcVideo.stop()
+                _pcScreen.value = PcScreen(status = m.reason)
+            }
             is AppMsg.SmsThreadsRequest -> Phone.sendThreads(app)
             is AppMsg.SmsMessagesRequest -> Phone.sendMessages(app, m.threadId)
             is AppMsg.SmsSend -> Phone.sendSms(app, m.address, m.text)
@@ -335,6 +380,7 @@ object Core {
     private fun sendState() {
         NotifListener.instance?.resendAll()
         sendStatus()
+        send(AppMsg.PhoneControls(PhoneCtl.state(app)))
         io.launch { wallpaperJpeg()?.let { send(AppMsg.Wallpaper(it)) } }
     }
 
@@ -403,7 +449,7 @@ object Core {
 
     fun lockPc() {
         send(AppMsg.LockScreen)
-        note("Mengunci PC", incoming = false)
+        note(t("Mengunci PC"), incoming = false)
     }
 
     fun mediaCommand(cmd: MediaCmd) = send(AppMsg.MediaCommand(cmd))
@@ -412,11 +458,12 @@ object Core {
 
     /** Remote desktop: ask the PC to start or stop sending its screen. */
     fun pcScreen(on: Boolean) {
-        if (on) _pcScreen.value = PcScreen(status = "Menghubungi PC…")
-        send(AppMsg.ScreenRequest(on, 1600u, 12u))
+        if (on) _pcScreen.value = PcScreen(status = t("Menghubungi PC…"))
+        // H.264 from the PC: full HD at 30 fps costs less than the 12 fps JPEG stream did
+        send(AppMsg.ScreenRequest(on, 1920u, 30u))
     }
 
-    fun pair(code: String) = guarded { bridge?.pairWith(code.trim()); note("Menghubungkan untuk pairing…", incoming = false) }
+    fun pair(code: String) = guarded { bridge?.pairWith(code.trim()); note(t("Menghubungkan untuk pairing…"), incoming = false) }
 
     fun pairCode(): String? = bridge?.pairCode()
 
@@ -491,6 +538,46 @@ object Core {
             note("File diterima tapi gagal disimpan ke Download: ${e.message} (tersimpan di ${file.path})", incoming = true, error = true)
         }
     }
+
+    private val progressShownAt = HashMap<ULong, Long>()
+
+    /** In-app progress and a progress notification, updated at most twice a second. */
+    private fun transferProgress(id: ULong, name: String, done: ULong, total: ULong, incoming: Boolean) {
+        val p = if (total == 0uL) 0f else (done.toDouble() / total.toDouble()).toFloat()
+        val now = System.currentTimeMillis()
+        if (now - (progressShownAt[id] ?: 0L) < 500 && p < 1f) return
+        progressShownAt[id] = now
+        val item = Transfer(id, name, p, incoming)
+        _state.update { s -> s.copy(transfers = listOf(item) + s.transfers.filter { it.id != id }) }
+        val n = NotificationCompat.Builder(app, TRANSFERS_CHANNEL)
+            .setSmallIcon(R.drawable.ic_link)
+            .setContentTitle(t(if (incoming) t("Menerima dari PC") else t("Mengirim ke PC")))
+            .setContentText(name)
+            .setProgress(1000, (p * 1000).toInt(), false)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setContentIntent(BridgelyService.openAppIntent(app))
+            .build()
+        try { NotificationManagerCompat.from(app).notify(TRANSFER_NOTIF + id.toInt(), n) } catch (_: SecurityException) {}
+    }
+
+    private fun transferDone(id: ULong, name: String, result: String) {
+        val shown = progressShownAt.remove(id) != null
+        _state.update { s -> s.copy(transfers = s.transfers.filter { it.id != id }) }
+        if (!shown) return // too quick to have had a progress notification
+        val n = NotificationCompat.Builder(app, TRANSFERS_CHANNEL)
+            .setSmallIcon(R.drawable.ic_link)
+            .setContentTitle(name)
+            .setContentText(result)
+            .setAutoCancel(true)
+            .setSilent(true)
+            .setContentIntent(BridgelyService.openAppIntent(app))
+            .build()
+        try { NotificationManagerCompat.from(app).notify(TRANSFER_NOTIF + id.toInt(), n) } catch (_: SecurityException) {}
+    }
+
+    private const val TRANSFER_NOTIF = 20_000
 
     private fun notifyMessage(text: String) {
         val nm = NotificationManagerCompat.from(app)

@@ -49,8 +49,8 @@ object Mirror {
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "Layar ke PC", NotificationManager.IMPORTANCE_HIGH))
         val n = NotificationCompat.Builder(ctx, CHANNEL)
             .setSmallIcon(R.drawable.ic_laptop)
-            .setContentTitle("PC ingin menampilkan layar HP")
-            .setContentText("Ketuk untuk mengizinkan")
+            .setContentTitle(t("PC ingin menampilkan layar HP"))
+            .setContentText(t("Ketuk untuk mengizinkan"))
             .setContentIntent(PendingIntent.getActivity(ctx, 3, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
             .setAutoCancel(true)
             .setTimeoutAfter(60_000)
@@ -73,7 +73,7 @@ class MirrorActivity : ComponentActivity() {
         if (r.resultCode == Activity.RESULT_OK && data != null) {
             ContextCompat.startForegroundService(this, Intent(this, MirrorService::class.java).putExtra("code", r.resultCode).putExtra("data", data))
         } else {
-            Core.send(AppMsg.ScreenStopped("Izin rekam layar ditolak di HP"))
+            Core.send(AppMsg.ScreenStopped(t("Izin rekam layar ditolak di HP")))
         }
         finish()
     }
@@ -102,8 +102,8 @@ class MirrorService : Service() {
         val stop = PendingIntent.getService(this, 4, Intent(this, MirrorService::class.java).setAction("stop"), PendingIntent.FLAG_IMMUTABLE)
         startForeground(2, NotificationCompat.Builder(this, "mirror_on")
             .setSmallIcon(R.drawable.ic_laptop)
-            .setContentTitle("Layar HP ditampilkan di PC")
-            .addAction(0, "Hentikan", stop)
+            .setContentTitle(t("Layar HP ditampilkan di PC"))
+            .addAction(0, t("Hentikan"), stop)
             .setOngoing(true)
             .build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
         try {
@@ -117,7 +117,7 @@ class MirrorService : Service() {
     }
 
     private fun start(code: Int, data: Intent) {
-        val p = getSystemService(MediaProjectionManager::class.java).getMediaProjection(code, data) ?: error("izin rekam layar tidak berlaku")
+        val p = getSystemService(MediaProjectionManager::class.java).getMediaProjection(code, data) ?: error(t("izin rekam layar tidak berlaku"))
         projection = p
         p.registerCallback(object : MediaProjection.Callback() {
             override fun onStop() = stopSelf()

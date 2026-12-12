@@ -1,0 +1,1660 @@
+// Bridgely for Windows: native Slint UI in the Fluent style, laid out like Phone Link.
+// Everything from the phone arrives as plain strings and images: nothing here interprets markup.
+import { Button, LineEdit, Switch, ComboBox, Slider, Palette } from "std-widgets.slint";
+
+export struct NotifItem { key: string, package: string, app: string, title: string, text: string, when: string, icon: image, has-icon: bool, actions: [string], action-ids: [int], reply-index: int }
+export struct ThreadItem { name: string, address: string, snippet: string, when: string, unread: bool, color: color, selected: bool }
+export struct MsgItem { body: string, time: string, who: string, outgoing: bool, first: bool, day: string, color: color }
+export struct PhotoItem { name: string, thumb: image }
+export struct CallItem { name: string, detail: string, when: string, missed: bool, color: color }
+export struct TransferItem { name: string, status: string, progress: float, incoming: bool, path: string }
+export struct ChatItem { text: string, time: string, outgoing: bool }
+export struct PeerItem { name: string, connected: bool, android: bool }
+export struct ControlTile { id: int, glyph: string, label: string, on: bool }
+
+// UI language: Indonesian in the source, English looked up in Rust (src/i18n.rs) when `en`.
+export global T {
+    in property <bool> en;
+    pure callback lookup(string) -> string;
+    public pure function tr(s: string) -> string {
+        return en ? lookup(s) : s;
+    }
+}
+
+export global Fx {
+    out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
+    out property <color> text2: Palette.foreground.with-alpha(0.72);
+    out property <color> text3: Palette.foreground.with-alpha(0.5);
+    out property <color> card: Palette.foreground.with-alpha(0.05);
+    out property <color> card2: Palette.foreground.with-alpha(0.085);
+    out property <color> hover: Palette.foreground.with-alpha(0.06);
+    out property <color> press: Palette.foreground.with-alpha(0.03);
+    out property <color> stroke: Palette.foreground.with-alpha(0.09);
+    out property <color> glass: Palette.background.with-alpha(0.66);
+    out property <color> scrim: Palette.background.with-alpha(0.8);
+    out property <color> ok: dark ? #6ccb5f : #0f7b0f;
+    out property <color> danger: dark ? #ff99a4 : #c42b1c;
+    out property <duration> fast: 120ms;
+    out property <duration> page: 240ms;
+}
+
+component Icon inherits Text {
+    in property <string> glyph;
+    text: glyph;
+    font-family: "Segoe Fluent Icons";
+    font-size: 16px;
+    color: Palette.foreground;
+    horizontal-alignment: center;
+    vertical-alignment: center;
+}
+
+component IconButton inherits Rectangle {
+    in property <string> glyph;
+    in property <string> tip;
+    in property <length> size: 32px;
+    in property <length> glyph-size: 16px;
+    in property <bool> enabled: true;
+    in property <bool> checked;
+    callback clicked;
+    width: size;
+    height: size;
+    border-radius: 4px;
+    background: checked ? Palette.accent-background : ta.pressed ? Fx.press : ta.has-hover ? Fx.hover : transparent;
+    opacity: enabled ? 1 : 0.4;
+    animate background { duration: Fx.fast; }
+    accessible-role: button;
+    accessible-label: tip;
+    accessible-action-default => { if (root.enabled) { root.clicked(); } }
+    Icon { glyph: root.glyph; font-size: root.glyph-size; color: root.checked ? Palette.accent-foreground : Palette.foreground; }
+    ta := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
+}
+
+component QuickButton inherits Rectangle {
+    in property <string> glyph;
+    in property <string> tip;
+    in property <bool> enabled: true;
+    in property <bool> on;
+    callback clicked;
+    height: 32px;
+    border-radius: 4px;
+    border-width: on ? 0 : 1px;
+    border-color: Fx.stroke;
+    background: on ? Palette.accent-background : ta.has-hover ? Fx.card2 : Fx.card;
+    opacity: enabled ? 1 : 0.4;
+    animate background { duration: Fx.fast; }
+    accessible-role: button;
+    accessible-label: tip;
+    accessible-action-default => { if (root.enabled) { root.clicked(); } }
+    Icon { glyph: root.glyph; color: root.on ? Palette.accent-foreground : Palette.foreground; }
+    ta := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
+}
+
+component Link inherits Text {
+    callback clicked;
+    color: ta.has-hover ? Palette.accent-background.brighter(0.15) : Palette.accent-background;
+    accessible-role: button;
+    accessible-label: self.text;
+    accessible-action-default => { root.clicked(); }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+component Tool inherits Rectangle {
+    in property <string> glyph;
+    in property <string> text;
+    in property <bool> enabled: true;
+    callback clicked;
+    height: 32px;
+    border-radius: 4px;
+    background: ta.has-hover && enabled ? Fx.hover : transparent;
+    opacity: enabled ? 1 : 0.4;
+    accessible-role: button;
+    accessible-label: text;
+    accessible-action-default => { if (root.enabled) { root.clicked(); } }
+    HorizontalLayout {
+        vertical-stretch: 0;
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 8px;
+        Icon { glyph: root.glyph; }
+        Text { text: root.text; font-size: 12px; vertical-alignment: center; }
+    }
+    ta := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
+}
+
+component Card inherits Rectangle {
+    background: Fx.card;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: Fx.stroke;
+}
+
+component Avatar inherits Rectangle {
+    in property <color> tint: #8764b8;
+    in property <length> size: 32px;
+    width: size;
+    height: size;
+    border-radius: size / 2;
+    background: tint;
+    Icon { glyph: "\u{E77B}"; font-size: root.size * 0.44; color: white; }
+}
+
+component Caption inherits Text {
+    font-size: 12px;
+    color: Fx.text2;
+}
+
+component Empty inherits Text {
+    font-size: 12px;
+    color: Fx.text2;
+    horizontal-alignment: center;
+    wrap: word-wrap;
+}
+
+component MenuRow inherits Rectangle {
+    in property <string> text;
+    callback clicked;
+    height: 32px;
+    border-radius: 4px;
+    background: ta.has-hover ? Fx.hover : transparent;
+    Text { x: 12px; text: root.text; vertical-alignment: center; height: parent.height; }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+// A page: fades and slides in when it becomes the active one.
+component Page inherits Rectangle {
+    in property <bool> active;
+    opacity: active ? 1 : 0;
+    x: active ? 0 : 18px;
+    visible: self.opacity > 0.01;
+    animate opacity { duration: Fx.page; easing: ease-out; }
+    animate x { duration: Fx.page; easing: cubic-bezier(0.2, 0, 0, 1); }
+}
+
+component Tab inherits Rectangle {
+    in property <string> glyph;
+    in property <string> text;
+    in property <bool> active;
+    callback clicked;
+    height: 36px;
+    border-radius: 4px;
+    background: ta.has-hover ? Fx.hover : transparent;
+    accessible-role: tab;
+    accessible-label: text != "" ? text : T.tr("Pengaturan");
+    accessible-item-selected: active;
+    accessible-action-default => { root.clicked(); }
+    HorizontalLayout {
+        vertical-stretch: 0;
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 8px;
+        Icon { glyph: root.glyph; }
+        if root.text != "": Text { text: root.text; font-weight: root.active ? 600 : 400; vertical-alignment: center; }
+    }
+    Rectangle {
+        y: parent.height - 3px;
+        x: (parent.width - self.width) / 2;
+        height: 3px;
+        width: root.active ? 16px : 0px;
+        border-radius: 2px;
+        background: Palette.accent-background;
+        animate width { duration: Fx.page; easing: ease-out; }
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+component NotifCard inherits Rectangle {
+    in property <NotifItem> n;
+    callback dismiss(string);
+    callback action(string, int);
+    callback reply(string, int, string);
+    callback mute(string);
+    background: Fx.glass;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: Fx.stroke;
+    VerticalLayout {
+        padding: 14px;
+        padding-left: 16px;
+        padding-right: 10px;
+        spacing: 6px;
+        HorizontalLayout {
+            vertical-stretch: 0;
+            spacing: 8px;
+            height: 24px;
+            VerticalLayout {
+                alignment: center;
+                if n.has-icon: Image { source: n.icon; width: 16px; height: 16px; }
+                if !n.has-icon: Rectangle { width: 16px; height: 16px; border-radius: 4px; background: Palette.accent-background; }
+            }
+            Caption { text: n.app; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+            Caption { text: n.when; vertical-alignment: center; }
+            IconButton { glyph: "\u{E712}"; tip: T.tr("Opsi"); size: 24px; glyph-size: 12px; clicked => { menu.show(); } }
+            IconButton { glyph: "\u{E711}"; tip: T.tr("Tutup notifikasi"); size: 24px; glyph-size: 12px; clicked => { root.dismiss(n.key); } }
+        }
+        if n.title != "": Text { text: n.title; font-weight: 600; wrap: word-wrap; }
+        if n.text != "": Text { text: n.text; wrap: word-wrap; color: Fx.text2; }
+        if n.reply-index >= 0: HorizontalLayout {
+            padding-top: 6px;
+            padding-right: 6px;
+            spacing: 6px;
+            field := LineEdit {
+                placeholder-text: T.tr("Ketik pesan");
+                accepted(t) => { if (t != "") { root.reply(n.key, n.reply-index, t); self.text = ""; } }
+            }
+            IconButton {
+                glyph: "\u{E724}";
+                tip: T.tr("Kirim");
+                y: (parent.height - self.height) / 2;
+                clicked => { if (field.text != "") { root.reply(n.key, n.reply-index, field.text); field.text = ""; } }
+            }
+        }
+        if n.actions.length > 0: HorizontalLayout {
+            padding-top: 4px;
+            spacing: 16px;
+            alignment: start;
+            for a[i] in n.actions: Link { text: a; clicked => { root.action(n.key, n.action-ids[i]); } }
+        }
+    }
+    menu := PopupWindow {
+        x: root.width - 230px;
+        y: 34px;
+        width: 220px;
+        Rectangle {
+            background: Palette.background;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: Fx.stroke;
+            drop-shadow-blur: 16px;
+            drop-shadow-color: #00000040;
+            VerticalLayout {
+                padding: 4px;
+                MenuRow { text: T.tr("Matikan notifikasi ") + n.app; clicked => { root.mute(n.package); } }
+                MenuRow { text: T.tr("Tutup notifikasi"); clicked => { root.dismiss(n.key); } }
+            }
+        }
+    }
+}
+
+component ThreadRow inherits Rectangle {
+    in property <ThreadItem> t;
+    callback clicked;
+    height: 80px;
+    background: t.selected ? Fx.card2 : ta.has-hover ? Fx.hover : transparent;
+    animate background { duration: Fx.fast; }
+    accessible-role: list-item;
+    accessible-label: t.name;
+    accessible-action-default => { root.clicked(); }
+    HorizontalLayout {
+        vertical-stretch: 0;
+        padding: 14px;
+        padding-left: 24px;
+        padding-right: 20px;
+        spacing: 14px;
+        VerticalLayout { alignment: start; Avatar { tint: t.color; } }
+        VerticalLayout {
+            spacing: 2px;
+            horizontal-stretch: 1;
+            Text { text: t.name; font-weight: 600; overflow: elide; }
+            Text {
+                text: t.snippet;
+                wrap: word-wrap;
+                overflow: elide;
+                height: 40px;
+                color: t.unread ? Palette.foreground : Fx.text2;
+                font-weight: t.unread ? 600 : 400;
+            }
+        }
+        VerticalLayout {
+            alignment: start;
+            spacing: 8px;
+            Caption { text: t.when; horizontal-alignment: right; }
+            if t.unread: HorizontalLayout {
+                alignment: end;
+                Rectangle { width: 10px; height: 10px; border-radius: 5px; background: Palette.accent-background; }
+            }
+        }
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+component MsgRow inherits VerticalLayout {
+    in property <MsgItem> m;
+    spacing: 2px;
+    if m.day != "": Text { text: m.day; horizontal-alignment: center; height: 44px; vertical-alignment: center; }
+    HorizontalLayout {
+        vertical-stretch: 0;
+        alignment: m.outgoing ? end : start;
+        spacing: 12px;
+        padding-top: m.first ? 8px : 0px;
+        if !m.outgoing: VerticalLayout {
+            alignment: start;
+            padding-top: 4px;
+            Avatar { tint: m.color; opacity: m.first ? 1 : 0; }
+        }
+        VerticalLayout {
+            spacing: 4px;
+            alignment: start;
+            if m.first: HorizontalLayout {
+                alignment: m.outgoing ? end : start;
+                spacing: 6px;
+                if !m.outgoing: Text { text: m.who; font-size: 12px; font-weight: 600; }
+                Caption { text: m.time; }
+            }
+            HorizontalLayout {
+                vertical-stretch: 0;
+                alignment: m.outgoing ? end : start;
+                Rectangle {
+                    background: m.outgoing ? Palette.accent-background : Fx.card2;
+                    border-radius: 6px;
+                    border-width: m.outgoing ? 0 : 1px;
+                    border-color: Fx.stroke;
+                    HorizontalLayout {
+                        vertical-stretch: 0;
+                        padding: 10px;
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        Text {
+                            text: m.body;
+                            wrap: word-wrap;
+                            max-width: 620px;
+                            color: m.outgoing ? Palette.accent-foreground : Palette.foreground;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component CallRow inherits Rectangle {
+    in property <CallItem> c;
+    callback clicked;
+    height: 64px;
+    background: ta.has-hover ? Fx.hover : transparent;
+    accessible-role: list-item;
+    accessible-label: c.name;
+    accessible-action-default => { root.clicked(); }
+    HorizontalLayout {
+        vertical-stretch: 0;
+        padding-left: 24px;
+        padding-right: 24px;
+        spacing: 14px;
+        VerticalLayout { alignment: center; Avatar { tint: c.color; } }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Text { text: c.name; font-weight: 600; overflow: elide; color: c.missed ? Fx.danger : Palette.foreground; }
+            Caption { text: c.detail; }
+        }
+        Caption { text: c.when; vertical-alignment: center; }
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+component DialKey inherits Rectangle {
+    in property <string> digit;
+    in property <string> letters;
+    callback pressed(string);
+    height: 56px;
+    border-radius: 4px;
+    border-width: 1px;
+    border-color: Fx.stroke;
+    background: ta.pressed ? Fx.press : ta.has-hover ? Fx.card2 : Fx.card;
+    accessible-role: button;
+    accessible-label: digit;
+    accessible-action-default => { root.pressed(root.digit); }
+    VerticalLayout {
+        alignment: center;
+        Text { text: root.digit; font-size: 22px; horizontal-alignment: center; }
+        Text { text: root.letters; font-size: 9px; letter-spacing: 2px; color: Fx.text2; horizontal-alignment: center; height: 12px; }
+    }
+    ta := TouchArea { clicked => { root.pressed(root.digit); } }
+}
+
+// one quick setting of the phone (control center)
+component ControlTileView inherits Rectangle {
+    in property <ControlTile> t;
+    in property <bool> enabled: true;
+    callback clicked;
+    height: 64px;
+    border-radius: 6px;
+    border-width: t.on ? 0 : 1px;
+    border-color: Fx.stroke;
+    background: t.on ? Palette.accent-background : ta.has-hover ? Fx.card2 : Fx.card;
+    opacity: enabled ? 1 : 0.4;
+    animate background { duration: Fx.fast; }
+    accessible-role: button;
+    accessible-label: t.label;
+    accessible-checkable: true;
+    accessible-checked: t.on;
+    accessible-action-default => { if (root.enabled) { root.clicked(); } }
+    VerticalLayout {
+        padding: 10px;
+        padding-left: 12px;
+        spacing: 4px;
+        alignment: center;
+        Icon { glyph: root.t.glyph; horizontal-alignment: left; color: root.t.on ? Palette.accent-foreground : Palette.foreground; }
+        Text { text: T.tr(root.t.label); font-size: 12px; overflow: elide; color: root.t.on ? Palette.accent-foreground : Palette.foreground; }
+    }
+    ta := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
+}
+
+component SettingRow inherits Card {
+    in property <string> title;
+    in property <string> caption;
+    min-height: 64px;
+    HorizontalLayout {
+        vertical-stretch: 0;
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 16px;
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Text { text: root.title; font-weight: 600; }
+            Caption { text: root.caption; wrap: word-wrap; }
+        }
+        @children
+    }
+}
+
+component Overlay inherits Rectangle {
+    background: #0000004d;
+    TouchArea { }
+}
+
+export component AppWindow inherits Window {
+    title: "Bridgely";
+    icon: @image-url("../icons/128x128.png");
+    preferred-width: 1240px;
+    preferred-height: 820px;
+    min-width: 900px;
+    min-height: 600px;
+    default-font-size: 14px;
+    // Mica drawn by the app: the blurred wallpaper, fixed to the screen, under a theme tint
+    in property <bool> mica;
+    in property <image> backdrop;
+    in property <length> win-x;
+    in property <length> win-y;
+    in property <length> screen-w;
+    in property <length> screen-h;
+    background: Palette.background;
+
+    // ---- theme: 0 system, 1 light, 2 dark
+    in-out property <int> theme;
+    changed theme => { Palette.color-scheme = theme == 1 ? ColorScheme.light : theme == 2 ? ColorScheme.dark : ColorScheme.unknown; }
+    init => { Palette.color-scheme = theme == 1 ? ColorScheme.light : theme == 2 ? ColorScheme.dark : ColorScheme.unknown; }
+
+    // ---- phone panel
+    in property <string> phone-name: T.tr("Belum ada ponsel");
+    in property <bool> connected;
+    in property <string> conn-text: T.tr("Belum dipasangkan");
+    in property <string> conn-path;
+    in property <int> battery: -1;
+    in property <bool> charging;
+    in property <image> wallpaper;
+    in property <bool> has-wallpaper;
+    in-out property <bool> ringing;
+    in-out property <bool> show-media: true;
+    in property <bool> media-active;
+    in property <bool> media-playing;
+    in property <string> media-title;
+    in property <string> media-sub;
+    in property <image> media-art;
+    in property <bool> media-has-art;
+    in property <[NotifItem]> notifs;
+    callback ring(bool);
+    callback sync();
+    callback send-files();
+    callback media-cmd(int);
+    callback notif-dismiss(string);
+    callback notif-action(string, int);
+    callback notif-reply(string, int, string);
+    callback notif-mute(string);
+    callback notif-clear();
+
+    // ---- phone control center
+    in property <[ControlTile]> controls;
+    in property <bool> ctl-ready;
+    in-out property <float> ctl-volume;
+    in property <int> ctl-ringer;
+    callback ctl-toggle(int, bool);
+    callback ctl-volume-set(float);
+    callback ctl-ringer-set(int);
+
+    // ---- navigation
+    in-out property <int> page;
+    callback page-changed(int);
+    public function go(p: int) {
+        root.page = p;
+        root.page-changed(p);
+    }
+
+    // ---- messages (SMS)
+    in property <[ThreadItem]> threads;
+    in property <[MsgItem]> messages;
+    in property <string> conv-title: T.tr("Pilih percakapan");
+    in property <string> conv-sub;
+    in property <color> conv-color: #8764b8;
+    in property <bool> conv-open;
+    in property <bool> conv-new;
+    callback thread-search(string);
+    callback thread-open(int);
+    callback thread-new();
+    callback sms-send(string, string);
+    public function conv-to-bottom() {
+        conv.content-y = min(0px, conv.height - conv.content-height);
+    }
+
+    // ---- photos
+    in property <[PhotoItem]> photos;
+    in property <string> photos-count;
+    in property <bool> viewer-open;
+    in property <image> viewer-image;
+    in property <bool> viewer-ready;
+    in property <bool> viewer-prev;
+    in property <bool> viewer-next;
+    callback photos-refresh();
+    callback photo-open(int);
+    callback photo-step(int);
+    callback photo-back();
+    callback photo-tool(int);
+
+    // ---- calls
+    in property <[CallItem]> calls;
+    in property <bool> call-active;
+    in property <string> call-who;
+    in property <string> call-phase;
+    in property <bool> call-ringing;
+    in-out property <string> dial-number;
+    callback call-search(string);
+    callback call-pick(int);
+    callback call-cmd(int);
+    callback dial();
+
+    // ---- phone screen
+    in property <bool> mirroring;
+    in property <bool> mirror-live;
+    in property <image> mirror-frame;
+    in property <string> mirror-hint: T.tr("Tampilkan layar ponsel di sini dan kendalikan dengan mouse dan keyboard. Ponsel akan meminta izin merekam layar; kontrol butuh layanan aksesibilitas Bridgely di ponsel.");
+    callback mirror-start();
+    callback mirror-stop();
+    callback mirror-pointer(int, float, float, float, float);
+    callback mirror-scroll(float, float, float, float, float);
+    callback mirror-key(string) -> bool;
+    callback mirror-button(int);
+
+    // ---- sharing: chat with the phone + files
+    in property <[ChatItem]> chats;
+    in property <[TransferItem]> transfers;
+    callback chat-send(string);
+    callback reveal(string);
+    public function chat-to-bottom() {
+        chat.content-y = min(0px, chat.height - chat.content-height);
+    }
+
+    // ---- settings
+    in-out property <bool> s-banners;
+    in-out property <bool> s-clipboard;
+    in-out property <bool> s-autoaccept;
+    in-out property <bool> s-remote;
+    in-out property <bool> s-autostart;
+    in-out property <bool> s-tray;
+    in-out property <int> s-lang;
+    in-out property <bool> s-usb;
+    in property <[PeerItem]> peers;
+    in property <[string]> muted;
+    in property <string> about;
+    callback settings-changed();
+    callback forget(string);
+    callback unmute(string);
+
+    // ---- pairing, OTP, snack
+    in-out property <bool> pair-open;
+    in property <image> pair-qr;
+    in property <string> pair-code;
+    in-out property <bool> otp-open;
+    in property <bool> otp-ask;
+    in property <string> otp-title;
+    in property <string> otp-text;
+    in property <string> otp-code;
+    in property <string> snack;
+    in property <bool> snack-on;
+    callback pair-show();
+    callback pair-copy();
+    callback pair-join(string);
+    callback otp-submit(string);
+    // first-time permission for a phone to control this PC
+    in-out property <bool> ask-open;
+    in property <string> ask-phone;
+    callback ask-answer(bool);
+
+    if root.mica: Image {
+        x: -root.win-x;
+        y: -root.win-y;
+        width: root.screen-w;
+        height: root.screen-h;
+        source: root.backdrop;
+        image-fit: fill;
+    }
+    if root.mica: Rectangle { background: Palette.background.with-alpha(Fx.dark ? 0.8 : 0.7); }
+    Rectangle {
+        // ================================================================ phone panel
+        panel := Rectangle {
+            x: 0;
+            width: max(300px, min(420px, root.width * 0.24));
+            height: parent.height;
+            clip: true;
+            Image { source: root.wallpaper; image-fit: cover; width: parent.width; height: parent.height; opacity: root.has-wallpaper ? 1 : 0; animate opacity { duration: 300ms; } }
+            Rectangle { background: root.has-wallpaper ? Fx.scrim : transparent; }
+            Rectangle { x: parent.width - 1px; width: 1px; background: Fx.stroke; }
+            VerticalLayout {
+                padding: 20px;
+                padding-bottom: 0px;
+                spacing: 14px;
+                HorizontalLayout {
+                    vertical-stretch: 0;
+                    spacing: 16px;
+                    height: 92px;
+                    Rectangle {
+                        width: 50px;
+                        border-radius: 6px;
+                        clip: true;
+                        background: black;
+                        border-width: 2px;
+                        border-color: #80808070;
+                        Image { source: root.wallpaper; image-fit: cover; width: parent.width; height: parent.height; }
+                    }
+                    VerticalLayout {
+                        spacing: 4px;
+                        alignment: start;
+                        Text { text: root.phone-name; font-weight: 600; overflow: elide; }
+                        HorizontalLayout {
+                            vertical-stretch: 0;
+                            spacing: 6px;
+                            alignment: start;
+                            height: 18px;
+                            if root.connected && root.battery >= 0: Icon { glyph: root.charging ? "\u{E83E}" : "\u{E83F}"; font-size: 14px; color: Fx.text2; }
+                            if root.connected && root.battery >= 0: Caption { text: root.battery + "%"; vertical-alignment: center; }
+                        }
+                        HorizontalLayout {
+                            vertical-stretch: 0;
+                            spacing: 4px;
+                            alignment: start;
+                            Rectangle {
+                                height: 30px;
+                                border-radius: 6px;
+                                background: Fx.card2;
+                                border-width: 1px;
+                                border-color: Fx.stroke;
+                                HorizontalLayout {
+                                    vertical-stretch: 0;
+                                    padding-left: 12px;
+                                    padding-right: 12px;
+                                    spacing: 8px;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Rectangle {
+                                            width: 14px;
+                                            height: 14px;
+                                            border-radius: 7px;
+                                            background: root.connected ? Fx.ok : Fx.text3;
+                                            animate background { duration: Fx.page; }
+                                            if root.connected: Icon { glyph: "\u{E73E}"; font-size: 8px; color: white; }
+                                        }
+                                    }
+                                    Text { text: root.conn-text + (root.conn-path != "" ? " · " + root.conn-path : ""); vertical-alignment: center; }
+                                }
+                            }
+                            IconButton { glyph: "\u{E72C}"; tip: T.tr("Muat ulang dari ponsel"); size: 30px; enabled: root.connected; clicked => { root.sync(); } }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    vertical-stretch: 0;
+                    spacing: 12px;
+                    QuickButton { glyph: "\u{EA8F}"; tip: T.tr("Bunyikan ponsel"); enabled: root.connected; on: root.ringing; clicked => { root.ringing = !root.ringing; root.ring(root.ringing); } }
+                    QuickButton { glyph: "\u{EC4F}"; tip: T.tr("Musik di ponsel"); enabled: root.connected; on: root.show-media; clicked => { root.show-media = !root.show-media; } }
+                    QuickButton { glyph: "\u{E8EA}"; tip: T.tr("Kontrol ponsel"); enabled: root.connected; on: root.mirroring; clicked => { root.go(3); } }
+                    QuickButton { glyph: "\u{E898}"; tip: T.tr("Kirim file ke ponsel"); enabled: root.connected; clicked => { root.send-files(); } }
+                }
+                // media playing on the phone (Phone Link's audio player)
+                if root.connected && root.show-media: Rectangle {
+                    height: 64px;
+                    background: Fx.glass;
+                    border-radius: 8px;
+                    border-width: 1px;
+                    border-color: Fx.stroke;
+                    HorizontalLayout {
+                        vertical-stretch: 0;
+                        padding-left: root.media-active && root.media-has-art ? 8px : 14px;
+                        padding-right: 8px;
+                        spacing: 4px;
+                        if root.media-active && root.media-has-art: VerticalLayout {
+                            alignment: center;
+                            padding-right: 6px;
+                            Rectangle {
+                                width: 48px;
+                                height: 48px;
+                                border-radius: 6px;
+                                clip: true;
+                                Image { source: root.media-art; image-fit: cover; width: parent.width; height: parent.height; }
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 1;
+                            Text { text: root.media-active ? root.media-title : T.tr("Tidak ada yang diputar"); font-weight: 600; overflow: elide; }
+                            Caption { text: root.media-active ? root.media-sub : T.tr("Putar musik atau video di ponsel"); overflow: elide; }
+                        }
+                        IconButton { y: (parent.height - self.height) / 2; glyph: "\u{E892}"; tip: T.tr("Sebelumnya"); enabled: root.media-active; clicked => { root.media-cmd(2); } }
+                        IconButton { y: (parent.height - self.height) / 2; glyph: root.media-playing ? "\u{E769}" : "\u{E768}"; tip: T.tr("Putar/jeda"); enabled: root.media-active; clicked => { root.media-cmd(0); } }
+                        IconButton { y: (parent.height - self.height) / 2; glyph: "\u{E893}"; tip: T.tr("Berikutnya"); enabled: root.media-active; clicked => { root.media-cmd(1); } }
+                    }
+                }
+                Rectangle { height: 1px; background: Fx.stroke; }
+                HorizontalLayout {
+                    vertical-stretch: 0;
+                    Text { text: T.tr("Notifikasi"); font-size: 20px; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+                    Link { text: T.tr("Hapus semua"); vertical-alignment: center; clicked => { root.notif-clear(); } }
+                }
+                notif-list := Flickable {
+                    vertical-stretch: 1;
+                    content-height: notif-col.preferred-height;
+                    notif-col := VerticalLayout {
+                        alignment: start;
+                        width: notif-list.width;
+                        spacing: 10px;
+                        padding-bottom: 16px;
+                        if root.notifs.length == 0: Empty { text: root.connected ? T.tr("Tidak ada notifikasi baru") : T.tr("Notifikasi ponsel akan muncul di sini"); height: 60px; vertical-alignment: center; }
+                        for n in root.notifs: NotifCard {
+                            n: n;
+                            dismiss(k) => { root.notif-dismiss(k); }
+                            action(k, i) => { root.notif-action(k, i); }
+                            reply(k, i, t) => { root.notif-reply(k, i, t); }
+                            mute(p) => { root.notif-mute(p); }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ================================================================ main area
+        Rectangle {
+            x: panel.width;
+            width: parent.width - panel.width;
+            height: parent.height;
+            background: Fx.card;
+            VerticalLayout {
+                HorizontalLayout {
+                    vertical-stretch: 0;
+                    padding: 10px;
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    padding-bottom: 6px;
+                    spacing: 4px;
+                    Tab { glyph: "\u{E8BD}"; text: T.tr("Pesan"); active: root.page == 0; clicked => { root.go(0); } }
+                    Tab { glyph: "\u{EB9F}"; text: T.tr("Foto"); active: root.page == 1; clicked => { root.go(1); } }
+                    Tab { glyph: "\u{E717}"; text: T.tr("Panggilan"); active: root.page == 2; clicked => { root.go(2); } }
+                    Tab { glyph: "\u{E8EA}"; text: T.tr("Kontrol ponsel"); active: root.page == 3; clicked => { root.go(3); } }
+                    Tab { glyph: "\u{E8F2}"; text: T.tr("Berbagi"); active: root.page == 4; clicked => { root.go(4); } }
+                    Rectangle { horizontal-stretch: 1; }
+                    Tab { glyph: "\u{E713}"; text: ""; active: root.page == 5; clicked => { root.go(5); } }
+                }
+                Rectangle { height: 1px; background: Fx.stroke; }
+                Rectangle {
+                    vertical-stretch: 1;
+                    clip: true;
+
+                    // ------------------------------------------------ messages
+                    Page {
+                        active: root.page == 0;
+                        HorizontalLayout {
+                            vertical-stretch: 0;
+                            Rectangle {
+                                width: max(280px, min(460px, parent.width * 0.32));
+                                Rectangle { x: parent.width - 1px; width: 1px; background: Fx.stroke; }
+                                VerticalLayout {
+                                    HorizontalLayout {
+                                        vertical-stretch: 0;
+                                        padding: 20px;
+                                        padding-left: 24px;
+                                        padding-bottom: 12px;
+                                        spacing: 12px;
+                                        LineEdit { placeholder-text: T.tr("Cari pesan"); edited(t) => { root.thread-search(t); } }
+                                        IconButton { glyph: "\u{E70F}"; tip: T.tr("Pesan baru"); y: (parent.height - self.height) / 2; clicked => { root.thread-new(); } }
+                                    }
+                                    HorizontalLayout {
+                                        vertical-stretch: 0;
+                                        padding-left: 24px;
+                                        height: 32px;
+                                        spacing: 6px;
+                                        Icon { glyph: "\u{E70D}"; font-size: 10px; }
+                                        Text { text: T.tr("Terbaru"); font-size: 12px; vertical-alignment: center; horizontal-stretch: 1; }
+                                    }
+                                    thread-list := Flickable {
+                                        vertical-stretch: 1;
+                                        content-height: thread-col.preferred-height;
+                                        thread-col := VerticalLayout {
+                                            alignment: start;
+                                            width: thread-list.width;
+                                            if root.threads.length == 0: Empty { text: root.connected ? T.tr("Belum ada pesan (perlu izin SMS di ponsel)") : T.tr("Sambungkan ponsel untuk melihat pesan"); height: 80px; vertical-alignment: center; }
+                                            for t[i] in root.threads: ThreadRow { t: t; clicked => { root.thread-open(i); } }
+                                        }
+                                    }
+                                }
+                            }
+                            VerticalLayout {
+                                Rectangle {
+                                    height: 72px;
+                                    HorizontalLayout {
+                                        vertical-stretch: 0;
+                                        padding-left: 24px;
+                                        padding-right: 24px;
+                                        spacing: 14px;
+                                        if root.conv-open && !root.conv-new: VerticalLayout { alignment: center; Avatar { tint: root.conv-color; size: 40px; } }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            Text { text: root.conv-title; font-size: 20px; font-weight: 600; overflow: elide; }
+                                            if root.conv-sub != "": Caption { text: root.conv-sub; }
+                                        }
+                                    }
+                                    Rectangle { y: parent.height - 1px; height: 1px; background: Fx.stroke; }
+                                }
+                                if root.conv-new: HorizontalLayout {
+                                    padding: 12px;
+                                    padding-left: 24px;
+                                    padding-right: 24px;
+                                    to := LineEdit { placeholder-text: T.tr("Ke: nomor telepon"); text <=> root.new-to; }
+                                }
+                                conv := Flickable {
+                                    vertical-stretch: 1;
+                                    content-height: conv-col.preferred-height;
+                                    conv-col := VerticalLayout {
+                                        alignment: start;
+                                        width: conv.width;
+                                        padding: 16px;
+                                        padding-left: 24px;
+                                        padding-right: 24px;
+                                        spacing: 4px;
+                                        for m in root.messages: MsgRow { m: m; }
+                                    }
+                                }
+                                if root.conv-open: HorizontalLayout {
+                                    padding: 12px;
+                                    padding-left: 24px;
+                                    padding-right: 24px;
+                                    padding-bottom: 16px;
+                                    spacing: 6px;
+                                    sms := LineEdit {
+                                        placeholder-text: T.tr("Kirim pesan");
+                                        accepted(t) => { if (t != "") { root.sms-send(root.new-to, t); self.text = ""; } }
+                                    }
+                                    IconButton {
+                                        glyph: "\u{E724}";
+                                        tip: T.tr("Kirim");
+                                        y: (parent.height - self.height) / 2;
+                                        clicked => { if (sms.text != "") { root.sms-send(root.new-to, sms.text); sms.text = ""; } }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // ------------------------------------------------ photos
+                    Page {
+                        active: root.page == 1;
+                        Rectangle {
+                            opacity: root.viewer-open ? 0 : 1;
+                            visible: self.opacity > 0.01;
+                            animate opacity { duration: Fx.page; }
+                            VerticalLayout {
+                                padding: 16px;
+                                padding-left: 24px;
+                                padding-right: 24px;
+                                spacing: 12px;
+                                HorizontalLayout {
+                                    vertical-stretch: 0;
+                                    height: 32px;
+                                    Caption { text: root.photos-count; vertical-alignment: center; horizontal-stretch: 1; }
+                                    Button { text: T.tr("Muat ulang"); enabled: root.connected; clicked => { root.photos-refresh(); } }
+                                }
+                                grid := Flickable {
+                                    property <int> cols: max(1, floor(self.width / 156px));
+                                    property <length> cell: self.width / cols;
+                                    vertical-stretch: 1;
+                                    content-height: ceil(root.photos.length / cols) * cell;
+                                    if root.photos.length == 0: Empty { width: grid.width; y: 40px; text: root.connected ? T.tr("Tidak ada foto (perlu izin foto di ponsel)") : T.tr("Sambungkan ponsel untuk melihat foto"); }
+                                    for p[i] in root.photos: Rectangle {
+                                        x: mod(i, grid.cols) * grid.cell;
+                                        y: floor(i / grid.cols) * grid.cell;
+                                        width: grid.cell - 6px;
+                                        height: grid.cell - 6px;
+                                        border-radius: 4px;
+                                        clip: true;
+                                        background: Fx.card2;
+                                        accessible-role: button;
+                                        accessible-label: p.name;
+                                        accessible-action-default => { root.photo-open(i); }
+                                        Image {
+                                            source: p.thumb;
+                                            image-fit: cover;
+                                            width: parent.width * (pta.has-hover ? 1.04 : 1);
+                                            height: parent.height * (pta.has-hover ? 1.04 : 1);
+                                            x: (parent.width - self.width) / 2;
+                                            y: (parent.height - self.height) / 2;
+                                            animate width, height { duration: 200ms; easing: ease-out; }
+                                        }
+                                        pta := TouchArea { clicked => { root.photo-open(i); } }
+                                    }
+                                }
+                            }
+                        }
+                        viewer := FocusScope {
+                            opacity: root.viewer-open ? 1 : 0;
+                            visible: self.opacity > 0.01;
+                            animate opacity { duration: Fx.page; }
+                            key-pressed(e) => {
+                                if (e.text == Key.LeftArrow) { root.photo-step(-1); return accept; }
+                                if (e.text == Key.RightArrow) { root.photo-step(1); return accept; }
+                                if (e.text == Key.Escape) { root.photo-back(); return accept; }
+                                reject
+                            }
+                            VerticalLayout {
+                                padding: 16px;
+                                padding-left: 24px;
+                                padding-right: 24px;
+                                spacing: 8px;
+                                HorizontalLayout {
+                                    vertical-stretch: 0;
+                                    height: 32px;
+                                    spacing: 4px;
+                                    HorizontalLayout {
+                                        vertical-stretch: 0;
+                                        spacing: 8px;
+                                        Icon { glyph: "\u{E72B}"; color: Palette.accent-background; }
+                                        Link { text: T.tr("Kembali ke foto"); vertical-alignment: center; clicked => { root.photo-back(); } }
+                                    }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    Tool { glyph: "\u{E8A7}"; text: T.tr("Buka"); enabled: root.viewer-ready; clicked => { root.photo-tool(0); } }
+                                    Tool { glyph: "\u{E792}"; text: T.tr("Simpan sebagai…"); enabled: root.viewer-ready; clicked => { root.photo-tool(1); } }
+                                    Tool { glyph: "\u{E838}"; text: T.tr("Tampilkan di folder"); enabled: root.viewer-ready; clicked => { root.photo-tool(2); } }
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    vertical-stretch: 1;
+                                    VerticalLayout { alignment: center; IconButton { glyph: "\u{E76B}"; tip: T.tr("Foto sebelumnya"); size: 48px; glyph-size: 22px; opacity: root.viewer-prev ? 1 : 0; enabled: root.viewer-prev; clicked => { root.photo-step(-1); } } }
+                                    Rectangle {
+                                        horizontal-stretch: 1;
+                                        Image { source: root.viewer-image; image-fit: contain; width: parent.width; height: parent.height; }
+                                        if !root.viewer-ready: Rectangle {
+                                            y: parent.height - 52px;
+                                            x: (parent.width - self.width) / 2;
+                                            height: 32px;
+                                            width: sync-row.preferred-width;
+                                            border-radius: 16px;
+                                            background: Fx.glass;
+                                            sync-row := HorizontalLayout {
+                                                padding-left: 12px;
+                                                padding-right: 14px;
+                                                spacing: 8px;
+                                                Icon { glyph: "\u{E895}"; font-size: 14px; transform-rotation: animation-tick() * 360deg / 1s; }
+                                                Caption { text: T.tr("Menyinkronkan dari ponsel"); vertical-alignment: center; }
+                                            }
+                                        }
+                                    }
+                                    VerticalLayout { alignment: center; IconButton { glyph: "\u{E76C}"; tip: T.tr("Foto berikutnya"); size: 48px; glyph-size: 22px; opacity: root.viewer-next ? 1 : 0; enabled: root.viewer-next; clicked => { root.photo-step(1); } } }
+                                }
+                            }
+                        }
+                    }
+
+                    // ------------------------------------------------ calls
+                    Page {
+                        active: root.page == 2;
+                        HorizontalLayout {
+                            vertical-stretch: 0;
+                            VerticalLayout {
+                                padding-top: 20px;
+                                spacing: 12px;
+                                HorizontalLayout {
+                                    vertical-stretch: 0;
+                                    padding-left: 24px;
+                                    padding-right: 24px;
+                                    LineEdit { placeholder-text: T.tr("Cari kontak"); edited(t) => { root.call-search(t); } }
+                                }
+                                if root.call-active: HorizontalLayout {
+                                    padding-left: 24px;
+                                    padding-right: 24px;
+                                    Card {
+                                        height: 88px;
+                                        HorizontalLayout {
+                                            vertical-stretch: 0;
+                                            padding: 16px;
+                                            spacing: 16px;
+                                            Avatar { size: 56px; }
+                                            VerticalLayout {
+                                                alignment: center;
+                                                horizontal-stretch: 1;
+                                                Text { text: root.call-who; font-size: 20px; font-weight: 600; }
+                                                Caption { text: root.call-phase; }
+                                            }
+                                            if root.call-ringing: VerticalLayout { alignment: center; Button { text: T.tr("Jawab"); primary: true; clicked => { root.call-cmd(0); } } }
+                                            VerticalLayout { alignment: center; Button { text: root.call-ringing ? T.tr("Tolak") : T.tr("Akhiri"); clicked => { root.call-cmd(root.call-ringing ? 1 : 2); } } }
+                                        }
+                                    }
+                                }
+                                if root.calls.length == 0: VerticalLayout {
+                                    vertical-stretch: 1;
+                                    alignment: center;
+                                    spacing: 16px;
+                                    Icon { glyph: "\u{E717}"; font-size: 56px; color: Fx.text3; }
+                                    Text { text: T.tr("Riwayat panggilan akan muncul di sini. Lakukan panggilan untuk memulai."); font-size: 18px; font-weight: 600; wrap: word-wrap; horizontal-alignment: center; }
+                                }
+                                if root.calls.length > 0: call-list := Flickable {
+                                    vertical-stretch: 1;
+                                    content-height: call-col.preferred-height;
+                                    call-col := VerticalLayout {
+                                        alignment: start;
+                                        width: call-list.width;
+                                        for c[i] in root.calls: CallRow { c: c; clicked => { root.call-pick(i); } }
+                                    }
+                                }
+                            }
+                            Rectangle {
+                                width: max(300px, min(460px, parent.width * 0.34));
+                                Rectangle { width: 1px; background: Fx.stroke; x: 0; }
+                                VerticalLayout {
+                                    alignment: center;
+                                    padding: 24px;
+                                    spacing: 20px;
+                                    HorizontalLayout {
+                                        alignment: center;
+                                        TextInput {
+                                            text <=> root.dial-number;
+                                            width: 280px;
+                                            font-size: 28px;
+                                            horizontal-alignment: center;
+                                            input-type: text;
+                                            accepted => { root.dial(); }
+                                        }
+                                    }
+                                    HorizontalLayout {
+                                        alignment: center;
+                                        GridLayout {
+                                            spacing: 8px;
+                                            Row {
+                                                DialKey { width: 84px; digit: "1"; pressed(d) => { root.dial-number += d; } }
+                                                DialKey { width: 84px; digit: "2"; letters: T.tr("ABC"); pressed(d) => { root.dial-number += d; } }
+                                                DialKey { width: 84px; digit: "3"; letters: T.tr("DEF"); pressed(d) => { root.dial-number += d; } }
+                                            }
+                                            Row {
+                                                DialKey { width: 84px; digit: "4"; letters: T.tr("GHI"); pressed(d) => { root.dial-number += d; } }
+                                                DialKey { width: 84px; digit: "5"; letters: T.tr("JKL"); pressed(d) => { root.dial-number += d; } }
+                                                DialKey { width: 84px; digit: "6"; letters: T.tr("MNO"); pressed(d) => { root.dial-number += d; } }
+                                            }
+                                            Row {
+                                                DialKey { width: 84px; digit: "7"; letters: T.tr("PQRS"); pressed(d) => { root.dial-number += d; } }
+                                                DialKey { width: 84px; digit: "8"; letters: T.tr("TUV"); pressed(d) => { root.dial-number += d; } }
+                                                DialKey { width: 84px; digit: "9"; letters: T.tr("WXYZ"); pressed(d) => { root.dial-number += d; } }
+                                            }
+                                            Row {
+                                                DialKey { width: 84px; digit: "*"; pressed(d) => { root.dial-number += d; } }
+                                                DialKey { width: 84px; digit: "0"; letters: "+"; pressed(d) => { root.dial-number += d; } }
+                                                DialKey { width: 84px; digit: "#"; pressed(d) => { root.dial-number += d; } }
+                                            }
+                                        }
+                                    }
+                                    HorizontalLayout {
+                                        alignment: center;
+                                        padding-top: 16px;
+                                        Rectangle {
+                                            width: 48px;
+                                            height: 48px;
+                                            border-radius: 24px;
+                                            background: root.dial-number != "" ? Fx.ok : Fx.card2;
+                                            animate background { duration: Fx.fast; }
+                                            accessible-role: button;
+                                            accessible-label: T.tr("Panggil lewat ponsel");
+                                            accessible-action-default => { root.dial(); }
+                                            Icon { glyph: "\u{E717}"; font-size: 18px; color: root.dial-number != "" ? white : Palette.foreground; }
+                                            TouchArea { clicked => { root.dial(); } }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // ------------------------------------------------ phone screen
+                    Page {
+                        active: root.page == 3;
+                        HorizontalLayout {
+                        vertical-stretch: 0;
+                        Rectangle {
+                            width: 300px;
+                            Rectangle { x: parent.width - 1px; width: 1px; background: Fx.stroke; }
+                            ctl-list := Flickable {
+                                content-height: ctl-col.preferred-height;
+                                ctl-col := VerticalLayout {
+                                    alignment: start;
+                                    width: ctl-list.width - 1px;
+                                    padding: 16px;
+                                    padding-left: 24px;
+                                    padding-right: 20px;
+                                    spacing: 8px;
+                                    Text { text: T.tr("Pusat kontrol"); font-weight: 600; height: 32px; vertical-alignment: center; }
+                                    if !root.ctl-ready: Caption {
+                                        text: root.connected ? T.tr("Memuat status ponsel…") : T.tr("Sambungkan ponsel untuk mengatur Wi-Fi, hotspot, senter dan lainnya dari sini");
+                                        wrap: word-wrap;
+                                    }
+                                    if root.ctl-ready: Rectangle {
+                                        height: Math.ceil(root.controls.length / 2) * 72px - 8px;
+                                        for t[i] in root.controls: ControlTileView {
+                                            t: t;
+                                            enabled: root.connected;
+                                            width: (parent.width - 8px) / 2;
+                                            x: Math.mod(i, 2) * (self.width + 8px);
+                                            y: Math.floor(i / 2) * 72px;
+                                            clicked => { root.ctl-toggle(t.id, !t.on); }
+                                        }
+                                    }
+                                    if root.ctl-ready: Caption { text: T.tr("Volume media"); height: 28px; vertical-alignment: bottom; }
+                                    if root.ctl-ready: HorizontalLayout {
+                                        spacing: 8px;
+                                        Icon { glyph: root.ctl-volume < 1 ? "\u{E74F}" : "\u{E767}"; width: 20px; }
+                                        Slider {
+                                            minimum: 0;
+                                            maximum: 100;
+                                            value <=> root.ctl-volume;
+                                            enabled: root.connected;
+                                            released(v) => { root.ctl-volume-set(v); }
+                                        }
+                                    }
+                                    if root.ctl-ready: Caption { text: T.tr("Mode dering"); height: 28px; vertical-alignment: bottom; }
+                                    if root.ctl-ready: HorizontalLayout {
+                                        spacing: 8px;
+                                        QuickButton { glyph: "\u{EA8F}"; tip: T.tr("Bunyi"); on: root.ctl-ringer == 0; enabled: root.connected; clicked => { root.ctl-ringer-set(0); } }
+                                        QuickButton { glyph: "\u{E877}"; tip: T.tr("Getar"); on: root.ctl-ringer == 1; enabled: root.connected; clicked => { root.ctl-ringer-set(1); } }
+                                        QuickButton { glyph: "\u{E7ED}"; tip: T.tr("Senyap"); on: root.ctl-ringer == 2; enabled: root.connected; clicked => { root.ctl-ringer-set(2); } }
+                                    }
+                                    if root.ctl-ready: Caption {
+                                        text: T.tr("Wi-Fi, Bluetooth, hotspot, data seluler dan lokasi hanya bisa diubah langsung dari ponsel di Android 10+: Bridgely membuka pengaturannya di ponsel. Dengan kabel USB (debugging USB) PC mengubah Wi-Fi, Bluetooth, data seluler dan lokasi langsung.");
+                                        wrap: word-wrap;
+                                        height: self.preferred-height + 8px;
+                                        vertical-alignment: bottom;
+                                    }
+                                }
+                            }
+                        }
+                        VerticalLayout {
+                            padding: 16px;
+                            padding-left: 24px;
+                            padding-right: 24px;
+                            spacing: 8px;
+                            HorizontalLayout {
+                                vertical-stretch: 0;
+                                height: 32px;
+                                Text { text: T.tr("Layar ponsel"); font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+                                if !root.mirroring: Button { text: T.tr("Mulai"); primary: true; enabled: root.connected; clicked => { root.mirror-start(); } }
+                                if root.mirroring: Button { text: T.tr("Berhenti"); clicked => { root.mirror-stop(); } }
+                            }
+                            Rectangle {
+                                vertical-stretch: 1;
+                                if !root.mirror-live: Empty { text: root.mirror-hint; width: min(parent.width, 520px); x: (parent.width - self.width) / 2; height: parent.height; vertical-alignment: center; }
+                                mirror-area := FocusScope {
+                                    visible: root.mirror-live;
+                                    key-pressed(e) => {
+                                        if (e.modifiers.control || e.modifiers.alt || e.modifiers.meta) { return reject; }
+                                        root.mirror-key(e.text) ? accept : reject
+                                    }
+                                    Image { source: root.mirror-frame; image-fit: contain; width: parent.width; height: parent.height; }
+                                    TouchArea {
+                                        pointer-event(e) => {
+                                            if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
+                                                root.mirror-button(0);
+                                                return;
+                                            }
+                                            if (e.button != PointerEventButton.left && e.kind != PointerEventKind.move) { return; }
+                                            if (e.kind == PointerEventKind.down) { mirror-area.focus(); }
+                                            root.mirror-pointer(e.kind == PointerEventKind.down ? 0 : e.kind == PointerEventKind.up ? 2 : 1,
+                                                self.mouse-x / 1px, self.mouse-y / 1px, self.width / 1px, self.height / 1px);
+                                        }
+                                        scroll-event(e) => {
+                                            root.mirror-scroll(self.mouse-x / 1px, self.mouse-y / 1px, self.width / 1px, self.height / 1px, e.delta-y / 1px);
+                                            accept
+                                        }
+                                    }
+                                }
+                            }
+                            HorizontalLayout {
+                                alignment: center;
+                                spacing: 24px;
+                                height: 36px;
+                                opacity: root.mirror-live ? 1 : 0;
+                                IconButton { glyph: "\u{E72B}"; tip: T.tr("Kembali"); enabled: root.mirror-live; clicked => { root.mirror-button(0); } }
+                                IconButton { glyph: "\u{E80F}"; tip: T.tr("Beranda"); enabled: root.mirror-live; clicked => { root.mirror-button(1); } }
+                                IconButton { glyph: "\u{E8A9}"; tip: T.tr("Aplikasi terbaru"); enabled: root.mirror-live; clicked => { root.mirror-button(2); } }
+                            }
+                        }
+                        }
+                    }
+
+                    // ------------------------------------------------ sharing: messages between the apps + files
+                    Page {
+                        active: root.page == 4;
+                        HorizontalLayout {
+                            vertical-stretch: 0;
+                            VerticalLayout {
+                                Rectangle {
+                                    height: 72px;
+                                    HorizontalLayout {
+                                        vertical-stretch: 0;
+                                        padding-left: 24px;
+                                        padding-right: 24px;
+                                        spacing: 14px;
+                                        VerticalLayout { alignment: center; Rectangle { width: 40px; height: 40px; border-radius: 20px; background: Palette.accent-background; Icon { glyph: "\u{E8BD}"; color: Palette.accent-foreground; } } }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            Text { text: T.tr("Pesan ke ") + (root.connected ? root.phone-name : T.tr("ponsel")); font-size: 20px; font-weight: 600; overflow: elide; }
+                                            Caption { text: T.tr("Teks dan link dikirim langsung ke aplikasi Bridgely di ponsel"); }
+                                        }
+                                    }
+                                    Rectangle { y: parent.height - 1px; height: 1px; background: Fx.stroke; }
+                                }
+                                chat := Flickable {
+                                    vertical-stretch: 1;
+                                    content-height: chat-col.preferred-height;
+                                    chat-col := VerticalLayout {
+                                        alignment: start;
+                                        width: chat.width;
+                                        padding: 16px;
+                                        padding-left: 24px;
+                                        padding-right: 24px;
+                                        spacing: 8px;
+                                        if root.chats.length == 0: Empty { text: T.tr("Belum ada pesan. Pesan dari aplikasi Bridgely di ponsel juga muncul di sini."); height: 80px; vertical-alignment: center; }
+                                        for c in root.chats: HorizontalLayout {
+                                            alignment: c.outgoing ? end : start;
+                                            VerticalLayout {
+                                                spacing: 2px;
+                                                HorizontalLayout {
+                                                    vertical-stretch: 0;
+                                                    alignment: c.outgoing ? end : start;
+                                                    Rectangle {
+                                                        background: c.outgoing ? Palette.accent-background : Fx.card2;
+                                                        border-radius: 6px;
+                                                        HorizontalLayout {
+                                                            vertical-stretch: 0;
+                                                            padding: 10px;
+                                                            padding-left: 12px;
+                                                            padding-right: 12px;
+                                                            Text { text: c.text; wrap: word-wrap; max-width: 520px; color: c.outgoing ? Palette.accent-foreground : Palette.foreground; }
+                                                        }
+                                                    }
+                                                }
+                                                Caption { text: c.time; horizontal-alignment: c.outgoing ? right : left; }
+                                            }
+                                        }
+                                    }
+                                }
+                                HorizontalLayout {
+                                    vertical-stretch: 0;
+                                    padding: 12px;
+                                    padding-left: 24px;
+                                    padding-right: 24px;
+                                    padding-bottom: 16px;
+                                    spacing: 6px;
+                                    chat-field := LineEdit {
+                                        placeholder-text: root.connected ? T.tr("Kirim pesan ke ponsel") : T.tr("Ponsel belum tersambung");
+                                        enabled: root.connected;
+                                        accepted(t) => { if (t != "") { root.chat-send(t); self.text = ""; } }
+                                    }
+                                    IconButton {
+                                        glyph: "\u{E724}";
+                                        tip: T.tr("Kirim");
+                                        enabled: root.connected;
+                                        y: (parent.height - self.height) / 2;
+                                        clicked => { if (chat-field.text != "") { root.chat-send(chat-field.text); chat-field.text = ""; } }
+                                    }
+                                }
+                            }
+                            Rectangle {
+                                width: max(280px, min(440px, parent.width * 0.38));
+                                Rectangle { width: 1px; background: Fx.stroke; x: 0; }
+                                VerticalLayout {
+                                    padding: 20px;
+                                    padding-left: 24px;
+                                    padding-right: 24px;
+                                    spacing: 12px;
+                                    HorizontalLayout {
+                                        vertical-stretch: 0;
+                                        height: 32px;
+                                        Text { text: T.tr("File"); font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+                                        Button { text: T.tr("Kirim file"); primary: true; enabled: root.connected; clicked => { root.send-files(); } }
+                                    }
+                                    Rectangle {
+                                        height: 64px;
+                                        border-radius: 8px;
+                                        border-width: 1px;
+                                        border-color: Fx.text3;
+                                        Caption { text: T.tr("Atau seret file ke jendela ini"); horizontal-alignment: center; vertical-alignment: center; width: parent.width; height: parent.height; }
+                                    }
+                                    files := Flickable {
+                                        vertical-stretch: 1;
+                                        content-height: files-col.preferred-height;
+                                        files-col := VerticalLayout {
+                                            alignment: start;
+                                            width: files.width;
+                                            spacing: 6px;
+                                            for t in root.transfers: Card {
+                                                height: 64px;
+                                                VerticalLayout {
+                                                    padding: 10px;
+                                                    padding-left: 12px;
+                                                    padding-right: 12px;
+                                                    spacing: 6px;
+                                                    HorizontalLayout {
+                                                        vertical-stretch: 0;
+                                                        spacing: 8px;
+                                                        Icon { glyph: t.incoming ? "\u{E896}" : "\u{E898}"; }
+                                                        Text { text: t.name; font-weight: 600; overflow: elide; horizontal-stretch: 1; vertical-alignment: center; }
+                                                        if t.path != "": Link { text: T.tr("Tampilkan"); font-size: 12px; vertical-alignment: center; clicked => { root.reveal(t.path); } }
+                                                    }
+                                                    HorizontalLayout {
+                                                        vertical-stretch: 0;
+                                                        spacing: 8px;
+                                                        Rectangle {
+                                                            height: 3px;
+                                                            y: 6px;
+                                                            border-radius: 2px;
+                                                            background: Fx.stroke;
+                                                            horizontal-stretch: 1;
+                                                            Rectangle { x: 0; width: parent.width * t.progress; background: Palette.accent-background; border-radius: 2px; animate width { duration: 200ms; } }
+                                                        }
+                                                        Caption { text: t.status; }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // ------------------------------------------------ settings
+                    Page {
+                        active: root.page == 5;
+                        set-list := Flickable {
+                            content-height: set-col.preferred-height;
+                            HorizontalLayout {
+                                vertical-stretch: 0;
+                                width: set-list.width;
+                                alignment: center;
+                                set-col := VerticalLayout {
+                                    alignment: start;
+                                    width: min(760px, set-list.width - 48px);
+                                    padding-top: 16px;
+                                    padding-bottom: 32px;
+                                    spacing: 4px;
+                                    Text { text: T.tr("Pengaturan"); font-size: 28px; font-weight: 600; height: 52px; }
+                                    Text { text: T.tr("Umum"); font-weight: 600; height: 36px; vertical-alignment: bottom; }
+                                    SettingRow {
+                                        title: T.tr("Tema");
+                                        caption: T.tr("Tampilan aplikasi");
+                                        VerticalLayout {
+                                            alignment: center;
+                                            ComboBox {
+                                                width: 180px;
+                                                model: [T.tr("Ikuti Windows"), T.tr("Terang"), T.tr("Gelap")];
+                                                current-index <=> root.theme;
+                                                selected => { root.settings-changed(); }
+                                            }
+                                        }
+                                    }
+                                    SettingRow {
+                                        title: T.tr("Bahasa");
+                                        caption: T.tr("Bahasa aplikasi");
+                                        VerticalLayout {
+                                            alignment: center;
+                                            ComboBox {
+                                                width: 180px;
+                                                model: [T.tr("Bahasa Indonesia"), T.tr("English")];
+                                                current-index <=> root.s-lang;
+                                                selected => { root.settings-changed(); }
+                                            }
+                                        }
+                                    }
+                                    SettingRow { title: T.tr("Smart connect"); caption: T.tr("Otomatis memakai jalur tercepat: kabel USB (debugging USB, perlu adb), lalu LAN, lalu internet langsung atau relay"); Switch { checked <=> root.s-usb; toggled => { root.settings-changed(); } } }
+                                    SettingRow { title: T.tr("Banner notifikasi"); caption: T.tr("Tampilkan notifikasi ponsel sebagai banner Windows"); Switch { checked <=> root.s-banners; toggled => { root.settings-changed(); } } }
+                                    SettingRow { title: T.tr("Sinkron clipboard"); caption: T.tr("Teks yang disalin di satu perangkat bisa ditempel di perangkat lain"); Switch { checked <=> root.s-clipboard; toggled => { root.settings-changed(); } } }
+                                    SettingRow { title: T.tr("Terima file otomatis"); caption: T.tr("File dari ponsel tepercaya langsung disimpan ke Unduhan\\Bridgely"); Switch { checked <=> root.s-autoaccept; toggled => { root.settings-changed(); } } }
+                                    SettingRow { title: T.tr("Kontrol dari ponsel"); caption: T.tr("Ponsel boleh menggerakkan mouse, mengetik, mengunci PC, dan melihat layar PC. Tiap ponsel minta izin sekali; saat dipakai, tanda di atas layar selalu tampil."); Switch { checked <=> root.s-remote; toggled => { root.settings-changed(); } } }
+                                    SettingRow { title: T.tr("Mulai bersama Windows"); caption: T.tr("Berjalan di baki sistem saat masuk"); Switch { checked <=> root.s-autostart; toggled => { root.settings-changed(); } } }
+                                    SettingRow { title: T.tr("Tetap berjalan saat ditutup"); caption: T.tr("Menutup jendela menyembunyikannya ke baki sistem"); Switch { checked <=> root.s-tray; toggled => { root.settings-changed(); } } }
+                                    Text { text: T.tr("Perangkat"); font-weight: 600; height: 44px; vertical-alignment: bottom; }
+                                    if root.peers.length == 0: Caption { text: T.tr("Belum ada perangkat tepercaya."); height: 28px; vertical-alignment: center; }
+                                    for p in root.peers: SettingRow {
+                                        title: p.name;
+                                        caption: p.connected ? T.tr("Tersambung") : T.tr("Tidak tersambung");
+                                        VerticalLayout { alignment: center; Button { text: T.tr("Lupakan"); clicked => { root.forget(p.name); } } }
+                                    }
+                                    HorizontalLayout { alignment: start; padding-top: 4px; Button { text: T.tr("Tambah perangkat"); clicked => { root.pair-show(); } } }
+                                    Text { text: T.tr("Aplikasi yang dibisukan"); font-weight: 600; height: 44px; vertical-alignment: bottom; }
+                                    if root.muted.length == 0: Caption { text: T.tr("Tidak ada"); height: 28px; vertical-alignment: center; }
+                                    for m in root.muted: SettingRow {
+                                        title: m;
+                                        caption: T.tr("Notifikasinya tidak ditampilkan");
+                                        VerticalLayout { alignment: center; Button { text: T.tr("Nyalakan lagi"); clicked => { root.unmute(m); } } }
+                                    }
+                                    Text { text: T.tr("Tentang"); font-weight: 600; height: 44px; vertical-alignment: bottom; }
+                                    SettingRow { title: T.tr("Bridgely untuk Windows"); caption: root.about; }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ================================================================ pairing
+    if root.pair-open: Overlay {
+        Rectangle {
+            width: min(640px, root.width - 48px);
+            height: pair-col.preferred-height;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            background: Palette.background;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: Fx.stroke;
+            drop-shadow-blur: 48px;
+            drop-shadow-color: #00000050;
+            pair-col := VerticalLayout {
+                alignment: start;
+                VerticalLayout {
+                    padding: 24px;
+                    spacing: 12px;
+                    Text { text: T.tr("Sambungkan ponsel"); font-size: 20px; font-weight: 600; }
+                    Caption { text: T.tr("Buka Bridgely di ponsel, pilih Pindai QR, lalu arahkan ke kode ini. Kode berlaku 5 menit dan sekali pakai."); wrap: word-wrap; }
+                    HorizontalLayout {
+                        vertical-stretch: 0;
+                        spacing: 20px;
+                        Rectangle {
+                            width: 228px;
+                            height: 228px;
+                            background: white;
+                            border-radius: 8px;
+                            Image { source: root.pair-qr; width: 220px; height: 220px; image-rendering: pixelated; }
+                        }
+                        VerticalLayout {
+                            spacing: 8px;
+                            Caption { text: T.tr("Atau salin kode ini ke ponsel:"); }
+                            Rectangle {
+                                height: 84px;
+                                border-radius: 4px;
+                                background: Fx.card;
+                                border-width: 1px;
+                                border-color: Fx.stroke;
+                                TextInput { x: 8px; y: 6px; width: parent.width - 16px; height: parent.height - 12px; text: root.pair-code; read-only: true; single-line: false; wrap: char-wrap; font-size: 12px; font-family: "Cascadia Mono"; }
+                            }
+                            HorizontalLayout { alignment: start; Button { text: T.tr("Salin kode"); clicked => { root.pair-copy(); } } }
+                            Caption { text: T.tr("Punya kode dari ponsel?"); }
+                            HorizontalLayout {
+                                vertical-stretch: 0;
+                                spacing: 8px;
+                                join := LineEdit { placeholder-text: T.tr("Tempel kode dari ponsel"); accepted(t) => { root.pair-join(t); } }
+                                Button { text: T.tr("Sambung"); primary: true; clicked => { root.pair-join(join.text); } }
+                            }
+                        }
+                    }
+                }
+                Rectangle {
+                    height: 64px;
+                    background: Fx.card;
+                    border-radius: 8px;
+                    HorizontalLayout {
+                        vertical-stretch: 0;
+                        padding: 16px;
+                        padding-left: 24px;
+                        padding-right: 24px;
+                        alignment: end;
+                        Button { text: T.tr("Tutup"); clicked => { root.pair-open = false; } }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.otp-open: Overlay {
+        Rectangle {
+            width: min(420px, root.width - 48px);
+            height: otp-col.preferred-height;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            background: Palette.background;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: Fx.stroke;
+            drop-shadow-blur: 48px;
+            drop-shadow-color: #00000050;
+            otp-col := VerticalLayout {
+                alignment: start;
+                padding: 24px;
+                spacing: 12px;
+                Text { text: root.otp-title; font-size: 20px; font-weight: 600; }
+                Caption { text: root.otp-text; wrap: word-wrap; }
+                if !root.otp-ask: Text { text: root.otp-code; font-size: 40px; font-weight: 600; letter-spacing: 8px; horizontal-alignment: center; height: 64px; vertical-alignment: center; }
+                if root.otp-ask: HorizontalLayout {
+                    spacing: 8px;
+                    otp-in := LineEdit { placeholder-text: T.tr("6 digit"); input-type: number; accepted(t) => { root.otp-submit(t); } }
+                    Button { text: T.tr("Verifikasi"); primary: true; clicked => { root.otp-submit(otp-in.text); } }
+                }
+                HorizontalLayout { alignment: end; Button { text: root.otp-ask ? T.tr("Batal") : T.tr("Tutup"); clicked => { root.otp-open = false; } } }
+            }
+        }
+    }
+
+    if root.ask-open: Overlay {
+        Rectangle {
+            width: min(460px, root.width - 48px);
+            height: ask-col.preferred-height;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            background: Palette.background;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: Fx.stroke;
+            drop-shadow-blur: 48px;
+            drop-shadow-color: #00000050;
+            ask-col := VerticalLayout {
+                alignment: start;
+                padding: 24px;
+                spacing: 12px;
+                Text { text: T.tr("Izinkan ") + root.ask-phone + T.tr(" mengendalikan PC ini?"); font-size: 20px; font-weight: 600; wrap: word-wrap; }
+                Caption { text: T.tr("Ponsel ini akan bisa melihat layar, menggerakkan mouse, mengetik, dan mengunci PC. Selama dipakai, tanda di atas layar selalu tampil dan bisa dihentikan kapan saja. Izin bisa dicabut di Pengaturan."); wrap: word-wrap; }
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 8px;
+                    Button { text: T.tr("Tolak"); clicked => { root.ask-answer(false); } }
+                    Button { text: T.tr("Izinkan"); primary: true; clicked => { root.ask-answer(true); } }
+                }
+            }
+        }
+    }
+
+    // snack bar
+    Rectangle {
+        y: root.height - self.height - (root.snack-on ? 20px : -60px);
+        x: (root.width - self.width) / 2;
+        width: min(snack-row.preferred-width, root.width * 0.7);
+        height: 44px;
+        border-radius: 8px;
+        background: Palette.background;
+        border-width: 1px;
+        border-color: Fx.stroke;
+        drop-shadow-blur: 16px;
+        drop-shadow-color: #00000030;
+        opacity: root.snack-on ? 1 : 0;
+        animate y, opacity { duration: Fx.page; easing: ease-out; }
+        snack-row := HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            Text { text: root.snack; vertical-alignment: center; overflow: elide; }
+        }
+    }
+
+    // a string property the SMS composer and "Ke:" field share
+    in-out property <string> new-to;
+}
+
+// Always-on-top banner while the phone sees or controls this PC. It never takes focus, so
+// remote typing keeps going to the app underneath; "Hentikan" ends both.
+export component Osd inherits Window {
+    title: "Bridgely OSD";
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    width: 520px;
+    height: 56px;
+    in property <string> text;
+    // the pulse only runs (and repaints) while the banner is up
+    in property <bool> live;
+    callback stop();
+    // fills the window; DWM rounds its corners like other Windows 11 flyouts
+    Rectangle {
+        background: #202020;
+        HorizontalLayout {
+            vertical-stretch: 0;
+            padding-left: 18px;
+            padding-right: 11px;
+            spacing: 12px;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 10px;
+                    height: 10px;
+                    border-radius: 5px;
+                    background: #ff4d4f;
+                    opacity: root.live ? 0.55 + 0.45 * (1 + sin(animation-tick() * 360deg / 1.4s)) / 2 : 1;
+                }
+            }
+            Text { text: root.text; color: white; font-weight: 600; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 96px;
+                    height: 34px;
+                    border-radius: 4px;
+                    background: stop-ta.pressed ? #a4262c : stop-ta.has-hover ? #d13438 : #c42b1c;
+                    accessible-role: button;
+                    accessible-label: T.tr("Hentikan");
+                    accessible-action-default => { root.stop(); }
+                    Text { text: T.tr("Hentikan"); color: white; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                    stop-ta := TouchArea { clicked => { root.stop(); } }
+                }
+            }
+        }
+    }
+}

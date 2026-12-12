@@ -1,6 +1,5 @@
 target/
 node_modules/
-desktop/src-tauri/gen/
 android/.gradle/
 android/.kotlin/
 android/build/

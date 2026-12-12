@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use bridgely_core::{Config, Event, KeyProtector, Node, ScreenSender};
-use bridgely_proto::{AppMsg, Platform, ScreenFormat};
+use bridgely_proto::{AppMsg, PathKind, Platform, ScreenFormat};
 
 uniffi::setup_scaffolding!();
 
@@ -39,6 +39,7 @@ pub enum BridgeEvent {
     ScreenStarted { format: ScreenFormat },
     ScreenFrame { ts_us: u64, flags: u8, data: Vec<u8> },
     ScreenEnded,
+    Path { kind: PathKind },
     Error { message: String },
 }
 
@@ -61,6 +62,7 @@ impl From<Event> for BridgeEvent {
             Event::ScreenStarted { format } => Self::ScreenStarted { format },
             Event::ScreenFrame { ts_us, flags, data } => Self::ScreenFrame { ts_us, flags, data },
             Event::ScreenEnded => Self::ScreenEnded,
+            Event::Path { kind } => Self::Path { kind },
             Event::Error(message) => Self::Error { message },
         }
     }
@@ -120,6 +122,8 @@ impl Bridge {
             platform: Platform::Android,
             key_protector: Some(Arc::new(ForeignKeys(keys))),
             auto_accept_files,
+            // shortcut: no disk-space check on Android yet (Rust side would need statvfs), add if phones run full
+            free_space: None,
         };
         let node = Node::start(cfg, move |e| listener.on_event(e.into()))?;
         Ok(Arc::new(Bridge { node }))

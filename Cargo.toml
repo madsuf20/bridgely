@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/proto", "crates/core", "crates/ffi", "crates/cli", "desktop/src-tauri"]
+members = ["crates/proto", "crates/core", "crates/ffi", "crates/cli", "desktop"]
 
 [workspace.package]
 version = "0.2.0"
@@ -11,7 +11,7 @@ license = "MIT"
 anyhow = "1.0.105"
 blake3 = "1.8"
 data-encoding = "2.11.1"
-iroh = "1.7"
+iroh = { version = "1.7", features = ["unstable-custom-transports"] } # path selector: the USB tunnel first
 postcard = { version = "1.2.0", features = ["use-std"] }
 rand = "0.10.5"
 serde = { version = "1.0.230", features = ["derive"] }

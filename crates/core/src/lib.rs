@@ -6,6 +6,7 @@
 
 mod files;
 pub mod lan;
+pub mod usb;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -22,10 +23,12 @@ use tokio::time::{sleep, timeout};
 
 pub use bridgely_proto as proto;
 use proto::{ALPN, Frame, PROTO_VERSION, Ticket, expect_hello};
-pub use proto::{AppMsg, Platform, ScreenFormat};
+pub use proto::{AppMsg, PathKind, Platform, ScreenFormat};
 
 const PAIR_TOKEN_TTL: Duration = Duration::from_secs(300);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
+/// A link that hears nothing (not even the 15 s pings) for this long is dropped and redialed.
+const LINK_SILENCE: Duration = Duration::from_secs(45);
 /// Time for the user to type the OTP, and how many tries they get.
 const OTP_TIMEOUT: Duration = Duration::from_secs(120);
 const OTP_ATTEMPTS: u8 = 3;
@@ -59,6 +62,8 @@ pub enum Event {
     ScreenStarted { format: ScreenFormat },
     ScreenFrame { ts_us: u64, flags: u8, data: Vec<u8> },
     ScreenEnded,
+    /// How the link runs now (LAN, USB, direct over the internet, or relayed); sent when it changes.
+    Path { kind: PathKind },
     Error(String),
 }
 
@@ -76,6 +81,9 @@ pub struct Config {
     pub key_protector: Option<Arc<dyn KeyProtector>>,
     /// Accept files from trusted devices without asking.
     pub auto_accept_files: bool,
+    /// Free bytes on the volume of a directory, where the platform can tell; offers that would
+    /// fill the disk are refused.
+    pub free_space: Option<fn(&Path) -> Option<u64>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -118,6 +126,8 @@ pub(crate) struct Inner {
     link: Mutex<Option<Link>>,
     auto_accept: AtomicBool,
     files: files::Files,
+    /// A USB tunnel to the phone is up (PC side).
+    usb: AtomicBool,
     on_event: Box<dyn Fn(Event) + Send + Sync>,
 }
 
@@ -136,6 +146,7 @@ impl Node {
         let ep = rt.block_on(
             Endpoint::builder(presets::N0)
                 .address_lookup(lookup.clone())
+                .path_selector(Arc::new(usb::UsbFirst))
                 .secret_key(key.clone())
                 .alpns(vec![ALPN.to_vec()])
                 .bind(),
@@ -144,6 +155,7 @@ impl Node {
             ep,
             auto_accept: AtomicBool::new(cfg.auto_accept_files),
             files: files::Files::new(&cfg.data_dir),
+            usb: AtomicBool::new(false),
             cfg,
             peers: Mutex::new(peers),
             tokens: Mutex::new(Vec::new()),
@@ -162,6 +174,12 @@ impl Node {
             i.ep.online().await;
             i.emit(Event::Online);
         });
+        if inner.cfg.platform == Platform::Android {
+            // the phone end of the USB tunnel; idle unless a PC forwards to it over adb
+            if let Some(port) = inner.ep.bound_sockets().iter().find(|a| a.is_ipv4()).map(|a| a.port()) {
+                rt.spawn(usb::serve(inner.ep.clone(), port));
+            }
+        }
         Ok(Node { inner, rt })
     }
 
@@ -278,6 +296,24 @@ impl Node {
             }
         });
         Ok(ScreenSender { tx })
+    }
+
+    /// PC: runs the USB tunnel to the phone through `127.0.0.1:fwd` (an `adb forward` to
+    /// [usb::PORT]); the link adds it as a path and prefers it while it is fastest. No-op while
+    /// a tunnel runs.
+    pub fn usb_attach(&self, fwd: u16) {
+        if self.inner.usb.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let inner = self.inner.clone();
+        self.rt.spawn(async move {
+            let _ = usb::attach(fwd, usb::PC_PORT).await; // ends when the cable or the app goes
+            inner.usb.store(false, Ordering::SeqCst);
+        });
+    }
+
+    pub fn usb_active(&self) -> bool {
+        self.inner.usb.load(Ordering::SeqCst)
     }
 
     /// Drops the current link (it reconnects by itself).
@@ -582,6 +618,19 @@ async fn run_link(
     files::resume_outgoing(&inner);
 
     let streams = tokio::spawn(accept_streams(inner.clone(), conn.clone()));
+    let p_inner = inner.clone();
+    let p_conn = conn.clone();
+    let path_watch = tokio::spawn(async move {
+        let mut last = None;
+        loop {
+            let kind = p_conn.paths().iter().find(|p| p.is_selected()).map(|p| path_kind(p.remote_addr()));
+            if kind.is_some() && kind != last {
+                last = kind;
+                p_inner.emit(Event::Path { kind: kind.unwrap() });
+            }
+            sleep(Duration::from_secs(2)).await;
+        }
+    });
     let keepalive = tokio::spawn(async move {
         for n in 0u64.. {
             sleep(Duration::from_secs(15)).await;
@@ -592,7 +641,10 @@ async fn run_link(
     });
     let res: Result<()> = async {
         loop {
-            match proto::read(&mut recv).await? {
+            // the peer pings every 15 s: silence means a dead link that QUIC has not noticed
+            // (seen after the PC restarted while the phone's path ran through the USB tunnel)
+            let frame = timeout(LINK_SILENCE, proto::read(&mut recv)).await.map_err(|_| anyhow!("tidak ada kabar dari perangkat selama {}s", LINK_SILENCE.as_secs()))?;
+            match frame? {
                 Some(Frame::App(m)) => inner.emit(Event::App(m)),
                 Some(Frame::FileOffer { id, name, size, hash }) => files::offered(&inner, id, name, size, hash),
                 Some(Frame::FileAnswer { id, accept, offset }) => files::answered(&inner, id, accept, offset),
@@ -601,7 +653,11 @@ async fn run_link(
         }
     }
     .await;
+    if res.is_err() {
+        conn.close(0u32.into(), b"link lost"); // tells the peer now, if it still hears us
+    }
     streams.abort();
+    path_watch.abort();
     keepalive.abort();
     writer.abort();
 
@@ -633,6 +689,17 @@ async fn accept_streams(inner: Arc<Inner>, conn: Connection) -> Result<()> {
                 _ => {} // unknown stream kind from a newer peer
             }
         });
+    }
+}
+
+/// LAN for private / link-local addresses, USB for the tunnel's loopback, else direct over the internet.
+fn path_kind(addr: &iroh::TransportAddr) -> PathKind {
+    match addr {
+        iroh::TransportAddr::Relay(_) => PathKind::Relay,
+        iroh::TransportAddr::Ip(a) if a.ip().is_loopback() => PathKind::Usb,
+        iroh::TransportAddr::Ip(std::net::SocketAddr::V4(a)) if a.ip().is_private() || a.ip().is_link_local() => PathKind::Lan,
+        iroh::TransportAddr::Ip(std::net::SocketAddr::V6(a)) if (a.ip().segments()[0] & 0xfe00) == 0xfc00 || a.ip().is_unicast_link_local() => PathKind::Lan,
+        _ => PathKind::Direct,
     }
 }
 

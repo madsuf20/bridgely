@@ -106,6 +106,72 @@ pub enum AppMsg {
 
     /// Result of a request the peer could not serve (missing permission...).
     Failed { what: String, reason: String },
+
+    // added in protocol 2; older peers drop these (unknown variant)
+    /// Cover of the current track, JPEG (empty: none). Sent when it changes, after `Media`.
+    MediaArt { jpeg: Vec<u8> },
+    /// PC changing one of the phone's quick settings (control center).
+    PhoneControl { action: ControlAction },
+    /// The phone's quick settings, sent on `Sync` and whenever one changes.
+    PhoneControls { state: ControlState },
+}
+
+/// The network path a link uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+pub enum PathKind {
+    Lan,
+    Usb,
+    /// Directly over the internet (hole punched).
+    Direct,
+    Relay,
+}
+
+/// Quick settings the PC can switch on the phone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+pub enum QuickToggle {
+    Wifi,
+    Bluetooth,
+    Hotspot,
+    MobileData,
+    Torch,
+    DoNotDisturb,
+    Location,
+    Rotation,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+pub enum RingerMode {
+    Normal,
+    Vibrate,
+    Silent,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+pub enum ControlAction {
+    Toggle { what: QuickToggle, on: bool },
+    /// Media volume, 0..=100.
+    Volume { percent: u8 },
+    Ringer { mode: RingerMode },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct ControlState {
+    /// Toggles the phone can report, with their state; one missing is not available there.
+    pub toggles: Vec<ToggleState>,
+    pub volume_percent: u8,
+    pub ringer: RingerMode,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct ToggleState {
+    pub what: QuickToggle,
+    pub on: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

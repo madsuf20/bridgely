@@ -37,6 +37,10 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
     implementation("androidx.core:core-ktx:1.19.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
-    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
+    // QR pairing: CameraX + the bundled ML Kit model, so it works without Google Play services modules
+    implementation("androidx.camera:camera-camera2:1.7.0")
+    implementation("androidx.camera:camera-lifecycle:1.7.0")
+    implementation("androidx.camera:camera-view:1.7.0")
+    implementation("com.google.mlkit:barcode-scanning:17.3.0")
     implementation("net.java.dev.jna:jna:5.19.1@aar") // UniFFI bindings load the Rust core through JNA
 }

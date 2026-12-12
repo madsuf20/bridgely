@@ -18,6 +18,10 @@ use crate::proto::{self, Frame, StreamKind};
 use crate::{Event, Inner};
 
 const CHUNK: usize = 256 * 1024;
+/// Bigger files are never accepted without asking, even with auto-accept on.
+const AUTO_ACCEPT_MAX: u64 = 2 << 30;
+/// Room left free on the disk after a file is in.
+const DISK_RESERVE: u64 = 1 << 30;
 const PROGRESS_EVERY: Duration = Duration::from_millis(250);
 
 pub(crate) struct Files {
@@ -92,9 +96,15 @@ pub(crate) fn resume_outgoing(inner: &Inner) {
 /// Receiver: an offer arrived.
 pub(crate) fn offered(inner: &Arc<Inner>, id: u64, name: String, size: u64, hash: [u8; 32]) {
     let name = proto::safe_file_name(&name);
+    let room = inner.cfg.free_space.and_then(|f| f(&inner.cfg.data_dir));
+    if room.is_some_and(|room| size.saturating_add(DISK_RESERVE) > room) {
+        inner.send(Frame::FileAnswer { id, accept: false, offset: 0 });
+        inner.emit(Event::FileFailed { id, name, reason: "ruang disk tidak cukup".into(), incoming: true });
+        return;
+    }
     // a partial of the same content means the user already accepted it once
     let resuming = inner.files.partial(&hash).exists();
-    let auto = resuming || inner.auto_accept.load(std::sync::atomic::Ordering::Relaxed);
+    let auto = resuming || (inner.auto_accept.load(std::sync::atomic::Ordering::Relaxed) && size <= AUTO_ACCEPT_MAX);
     inner.files.incoming.lock().unwrap().insert(id, Incoming { name: name.clone(), size, hash, accepted: false });
     if auto {
         tokio::spawn(answer(inner.clone(), id, true));
@@ -242,6 +252,12 @@ async fn receive_inner(inner: &Inner, id: u64, inc: &Incoming, offset: u64, recv
         let _ = tokio::fs::remove_file(&part).await;
         bail!("isi file tidak cocok dengan hash pengirim (rusak di jalan), kirim ulang");
     }
+    // Mark of the Web: Windows treats the file as downloaded (SmartScreen, Office protected
+    // view) instead of trusting whatever a phone sent; the stream moves with the rename
+    #[cfg(windows)]
+    tokio::fs::write(format!("{}:Zone.Identifier", part.display()), "[ZoneTransfer]
+ZoneId=3
+").await?;
     tokio::fs::create_dir_all(&inner.cfg.download_dir).await?;
     let dest = unique_path(&inner.cfg.download_dir, &inc.name);
     if tokio::fs::rename(&part, &dest).await.is_err() {

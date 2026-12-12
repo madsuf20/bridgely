@@ -17,8 +17,14 @@ pub struct Settings {
     pub close_to_tray: bool,
     /// Let the phone move the mouse, type, lock the PC and view its screen.
     pub remote_control: bool,
+    /// Phones the user allowed to do that (asked on first use).
+    pub remote_allowed: BTreeSet<String>,
     /// Packages whose notifications are hidden.
     pub muted: BTreeSet<String>,
+    /// UI language: "id" or "en".
+    pub lang: String,
+    /// Also link over a USB cable (adb forward) when one is plugged in with USB debugging on.
+    pub smart_connect: bool,
 }
 
 impl Default for Settings {
@@ -30,8 +36,12 @@ impl Default for Settings {
             clipboard_sync: true,
             auto_accept_files: true,
             close_to_tray: true,
-            remote_control: true,
+            // off until the user allows a phone in the dialog that its first use opens
+            remote_control: false,
+            remote_allowed: BTreeSet::new(),
             muted: BTreeSet::new(),
+            lang: "id".into(),
+            smart_connect: true,
         }
     }
 }

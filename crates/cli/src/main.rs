@@ -34,6 +34,7 @@ fn main() -> Result<()> {
         platform: Platform::Other,
         key_protector: None,
         auto_accept_files: true,
+        free_space: None,
     };
     let node = Node::start(cfg, move |e| drop(tx.send(e)))?;
     println!("id: {}", node.id());

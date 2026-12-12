@@ -47,7 +47,7 @@ object Phone {
 
     /** Runs [f] on the IO pool when the permissions are there; otherwise tells the PC why not. */
     private fun serve(ctx: Context, what: String, vararg perms: String, f: () -> Unit) {
-        if (!has(ctx, *perms)) return Core.failed(what, "Izin belum diberikan di HP (buka Bridgely di HP)")
+        if (!has(ctx, *perms)) return Core.failed(what, t("Izin belum diberikan di HP (buka Bridgely di HP)"))
         Core.io.launch {
             try { f() } catch (e: Exception) { Core.failed(what, e.message ?: e.toString()) }
         }
@@ -70,7 +70,7 @@ object Phone {
 
     // ------------------------------------------------------------------ SMS
 
-    fun sendThreads(ctx: Context) = serve(ctx, "Pesan", Manifest.permission.READ_SMS) {
+    fun sendThreads(ctx: Context) = serve(ctx, t("Pesan"), Manifest.permission.READ_SMS) {
         val seen = HashSet<Long>()
         val threads = ArrayList<SmsThread>()
         ctx.contentResolver.query(
@@ -89,7 +89,7 @@ object Phone {
         Core.send(AppMsg.SmsThreads(threads))
     }
 
-    fun sendMessages(ctx: Context, threadId: Long) = serve(ctx, "Pesan", Manifest.permission.READ_SMS) {
+    fun sendMessages(ctx: Context, threadId: Long) = serve(ctx, t("Pesan"), Manifest.permission.READ_SMS) {
         val list = ArrayList<SmsMessage>()
         ctx.contentResolver.query(
             Telephony.Sms.CONTENT_URI,
@@ -103,8 +103,8 @@ object Phone {
         Core.send(AppMsg.SmsMessages(threadId, list.reversed()))
     }
 
-    fun sendSms(ctx: Context, address: String, text: String) = serve(ctx, "Kirim SMS", Manifest.permission.SEND_SMS) {
-        require(address.isNotBlank() && text.isNotBlank()) { "nomor atau pesan kosong" }
+    fun sendSms(ctx: Context, address: String, text: String) = serve(ctx, t("Kirim SMS"), Manifest.permission.SEND_SMS) {
+        require(address.isNotBlank() && text.isNotBlank()) { t("nomor atau pesan kosong") }
         val sms = ctx.getSystemService(SmsManager::class.java)
         sms.sendMultipartTextMessage(address, null, sms.divideMessage(text), null, null)
         Core.note("SMS ke $address dikirim dari PC", incoming = true)
@@ -124,7 +124,7 @@ object Phone {
 
     private fun images() = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
 
-    fun sendPhotos(ctx: Context, limit: Int) = serve(ctx, "Foto", Manifest.permission.READ_MEDIA_IMAGES) {
+    fun sendPhotos(ctx: Context, limit: Int) = serve(ctx, t("Foto"), Manifest.permission.READ_MEDIA_IMAGES) {
         val list = ArrayList<Photo>()
         ctx.contentResolver.query(
             images(),
@@ -149,7 +149,7 @@ object Phone {
         Core.send(AppMsg.Photos(list))
     }
 
-    fun sendPhoto(ctx: Context, id: Long) = serve(ctx, "Foto", Manifest.permission.READ_MEDIA_IMAGES) {
+    fun sendPhoto(ctx: Context, id: Long) = serve(ctx, t("Foto"), Manifest.permission.READ_MEDIA_IMAGES) {
         val uri = ContentUris.withAppendedId(images(), id)
         val name = ctx.contentResolver.query(uri, arrayOf(MediaStore.Images.Media.DISPLAY_NAME), null, null, null)?.use {
             if (it.moveToFirst()) it.getString(0) else null
@@ -161,7 +161,7 @@ object Phone {
 
     // ------------------------------------------------------------------ calls
 
-    fun sendCallLog(ctx: Context, limit: Int) = serve(ctx, "Panggilan", Manifest.permission.READ_CALL_LOG) {
+    fun sendCallLog(ctx: Context, limit: Int) = serve(ctx, t("Panggilan"), Manifest.permission.READ_CALL_LOG) {
         val list = ArrayList<CallEntry>()
         ctx.contentResolver.query(
             CallLog.Calls.CONTENT_URI,
@@ -203,7 +203,7 @@ object Phone {
 
     @SuppressLint("MissingPermission") // checked by serve()
     @Suppress("DEPRECATION")
-    fun callCommand(ctx: Context, cmd: CallCmd) = serve(ctx, "Panggilan", Manifest.permission.ANSWER_PHONE_CALLS) {
+    fun callCommand(ctx: Context, cmd: CallCmd) = serve(ctx, t("Panggilan"), Manifest.permission.ANSWER_PHONE_CALLS) {
         val telecom = ctx.getSystemService(TelecomManager::class.java)
         when (cmd) {
             CallCmd.ANSWER -> telecom.acceptRingingCall()
@@ -212,9 +212,9 @@ object Phone {
     }
 
     @SuppressLint("MissingPermission") // checked by serve()
-    fun dial(ctx: Context, number: String) = serve(ctx, "Panggil", Manifest.permission.CALL_PHONE) {
+    fun dial(ctx: Context, number: String) = serve(ctx, t("Panggil"), Manifest.permission.CALL_PHONE) {
         val clean = number.filter { it.isDigit() || it in "+*#" }
-        require(clean.isNotEmpty()) { "nomor kosong" }
+        require(clean.isNotEmpty()) { t("nomor kosong") }
         ctx.getSystemService(TelecomManager::class.java).placeCall(Uri.fromParts("tel", clean, null), Bundle())
     }
 }
