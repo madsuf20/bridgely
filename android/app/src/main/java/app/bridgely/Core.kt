@@ -309,8 +309,11 @@ object Core {
                     note("Gagal membunyikan HP: ${e.message}", incoming = true, error = true)
                 }
             }
-            is AppMsg.Touch -> ControlService.instance?.handle(m.event)
-                ?: failed("Kontrol HP", "Aktifkan layanan aksesibilitas Bridgely di HP")
+            // control only while the user is knowingly sharing the screen (consented this session)
+            is AppMsg.Touch -> when {
+                !MirrorService.running -> failed("Kontrol HP", "Layar HP tidak sedang ditampilkan")
+                else -> ControlService.instance?.handle(m.event) ?: failed("Kontrol HP", "Aktifkan layanan aksesibilitas Bridgely di HP")
+            }
             is AppMsg.ScreenRequest -> if (m.start) Mirror.request(app, m.maxSize.toInt(), m.fps.toInt()) else Mirror.stop(app)
             is AppMsg.ScreenStopped -> _pcScreen.update { it.copy(status = m.reason) }
             is AppMsg.SmsThreadsRequest -> Phone.sendThreads(app)

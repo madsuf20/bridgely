@@ -43,7 +43,10 @@ const st = {
 
 // ---------------------------------------------------------------- navigation
 function go(page) {
-  document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.dataset.page === page));
+  document.querySelectorAll(".tab").forEach((t) => {
+    t.classList.toggle("active", t.dataset.page === page);
+    t.setAttribute("aria-selected", t.dataset.page === page);
+  });
   document.querySelectorAll(".page").forEach((p) => p.classList.toggle("active", p.id === "page-" + page));
   if (!st.connected) return;
   if (page === "messages" && !st.threads.length) send("SmsThreadsRequest");
