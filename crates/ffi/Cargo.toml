@@ -1,0 +1,26 @@
+[package]
+name = "bridgely-ffi"
+description = "UniFFI bindings of the Bridgely core for the Android app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "bridgely_ffi"
+crate-type = ["cdylib", "lib"]
+
+[[bin]]
+# generates the Kotlin bindings: cargo run -p bridgely-ffi --bin uniffi-bindgen -- generate --library <lib> --language kotlin
+name = "uniffi-bindgen"
+path = "uniffi-bindgen.rs"
+
+[dependencies]
+anyhow.workspace = true
+bridgely-core = { path = "../core" }
+bridgely-proto = { path = "../proto", features = ["uniffi"] }
+thiserror.workspace = true
+uniffi = { workspace = true, features = ["cli"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni-sys = "0.3"
+ndk-context = "0.1"
