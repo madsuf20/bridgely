@@ -1,0 +1,19 @@
+[package]
+name = "bridgely-proto"
+description = "Bridgely wire protocol: message types and framing, shared by every side"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+# exports the app-level types to Kotlin through UniFFI (used by crates/ffi)
+uniffi = ["dep:uniffi"]
+
+[dependencies]
+anyhow.workspace = true
+data-encoding.workspace = true
+iroh.workspace = true
+postcard.workspace = true
+serde.workspace = true
+tokio.workspace = true
+uniffi = { workspace = true, optional = true }

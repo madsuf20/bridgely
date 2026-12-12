@@ -1,0 +1,19 @@
+[package]
+name = "bridgely-core"
+description = "Bridgely core: iroh endpoint, pairing, trusted peers, files and screen streams"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+blake3.workspace = true
+bridgely-proto = { path = "../proto" }
+data-encoding.workspace = true
+iroh.workspace = true
+postcard.workspace = true
+rand.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+socket2 = "0.6"
+tokio.workspace = true
