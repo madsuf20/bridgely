@@ -561,10 +561,16 @@ async fn run_link(
     platform: Platform,
 ) -> Result<()> {
     let (tx, mut rx) = mpsc::unbounded_channel::<Frame>();
+    let w_inner = inner.clone();
     let writer = tokio::spawn(async move {
         while let Some(f) = rx.recv().await {
-            if proto::write(&mut send, &f).await.is_err() {
-                break;
+            match proto::write(&mut send, &f).await {
+                Ok(()) => {}
+                // too big / not encodable: nothing was written, drop just this message
+                Err(e) if e.downcast_ref::<std::io::Error>().is_none() && e.downcast_ref::<iroh::endpoint::WriteError>().is_none() => {
+                    w_inner.emit(Event::Error(format!("pesan tidak terkirim: {e:#}")));
+                }
+                Err(_) => break,
             }
         }
     });

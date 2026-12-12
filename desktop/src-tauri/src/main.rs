@@ -35,6 +35,7 @@ struct Shared {
     mirror: Mutex<Option<Channel<InvokeResponseBody>>>,
     /// Notifications currently shown, for toast actions.
     notifs: Mutex<Vec<Notification>>,
+    icons_shown: Mutex<std::collections::HashSet<String>>,
 }
 
 type S = Arc<Shared>;
@@ -193,6 +194,7 @@ fn app_msg(s: &S, msg: AppMsg) {
                 let _ = std::fs::create_dir_all(p.parent().unwrap());
                 let _ = std::fs::write(&p, &png);
             }
+            s.icons_shown.lock().unwrap().insert(hash.clone());
             s.ui("icon", json!({ "hash": hash, "url": data_url("image/png", &png) }));
         }
         AppMsg::Photos { photos } => {
@@ -208,8 +210,16 @@ fn app_msg(s: &S, msg: AppMsg) {
             }
             let icon = notif.icon_hash.as_deref().and_then(|h| icon_path(s, h));
             if let (Some(h), Some(p)) = (&notif.icon_hash, &icon) {
-                if !p.exists() {
-                    s.send(AppMsg::IconRequest { hash: h.clone() });
+                match std::fs::read(p) {
+                    // cached from an earlier run: the UI still needs it once per session
+                    Ok(png) => {
+                        if s.icons_shown.lock().unwrap().insert(h.clone()) {
+                            s.ui("icon", json!({ "hash": h, "url": data_url("image/png", &png) }));
+                        }
+                    }
+                    Err(_) => {
+                        s.send(AppMsg::IconRequest { hash: h.clone() });
+                    }
                 }
             }
             if set.banners {
@@ -332,6 +342,10 @@ fn on_toast(s: &S, arg: &str, reply: Option<String>) {
             };
             reveal(&path);
         }
+        (Some("capture"), Some("stop"), _) => {
+            s.capture_gen.fetch_add(1, Ordering::SeqCst);
+            s.send(AppMsg::ScreenStopped { reason: "Dihentikan di PC".into() });
+        }
         (Some("open"), page, _) => {
             s.show_window();
             if let Some(p) = page {
@@ -356,6 +370,18 @@ fn start_capture(s: &S, max_size: u32, fps: u8) {
             let (width, height) = grab.size();
             let node = s.node().ok_or_else(|| anyhow::anyhow!("node"))?;
             let tx = node.open_screen(ScreenFormat { codec: Codec::Jpeg, width, height })?;
+            // whoever is watching, the PC user must know their screen is being shown
+            toast(&s, &Toast {
+                tag: "capture",
+                title: "Layar PC ditampilkan di ponsel",
+                body: "Matikan \"Kontrol dari ponsel\" di Pengaturan untuk mencegahnya.",
+                attribution: "Bridgely",
+                icon: None,
+                reply_placeholder: None,
+                buttons: &[Button { label: "Hentikan", arg: "capture|stop", with_reply: false }],
+                launch: "open|settings",
+                urgent: false,
+            });
             let frame = Duration::from_secs_f64(1.0 / fps.clamp(1, 30) as f64);
             let t0 = Instant::now();
             while s.capture_gen.load(Ordering::SeqCst) == generation {
@@ -559,6 +585,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         capture_gen: AtomicU64::new(0),
         mirror: Mutex::new(None),
         notifs: Mutex::new(Vec::new()),
+        icons_shown: Mutex::default(),
     });
     app.manage(s.clone());
 

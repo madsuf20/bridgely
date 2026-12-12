@@ -527,6 +527,7 @@ name = "bridgely-ffi"
 version = "0.2.0"
 dependencies = [
  "anyhow",
+ "blake3",
  "bridgely-core",
  "bridgely-proto",
  "jni-sys 0.3.1",

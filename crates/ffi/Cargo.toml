@@ -15,6 +15,7 @@ name = "uniffi-bindgen"
 path = "uniffi-bindgen.rs"
 
 [dependencies]
+blake3.workspace = true
 anyhow.workspace = true
 bridgely-core = { path = "../core" }
 bridgely-proto = { path = "../proto", features = ["uniffi"] }

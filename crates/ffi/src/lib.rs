@@ -198,9 +198,16 @@ impl ScreenTx {
         Ok(s.send(ts_us, flags, data)?)
     }
 
-    pub fn close(&self) {
+    /// Ends the session (named so it does not clash with Kotlin's AutoCloseable.close).
+    pub fn finish(&self) {
         self.inner.lock().unwrap().take();
     }
+}
+
+/// Content address of icons and other cached blobs (the PC checks it).
+#[uniffi::export]
+pub fn blake3_hex(data: Vec<u8>) -> String {
+    blake3::hash(&data).to_hex().to_string()
 }
 
 /// UniFFI loads this library through JNA, which never calls JNI_OnLoad, so the Android

@@ -350,9 +350,13 @@ async function onFrame(buf) {
 }
 
 // pointer -> touch, as fractions of the phone screen
+// object-fit: contain letterboxes the picture inside the element; map through the picture itself
 const frac = (e) => {
   const r = canvas.getBoundingClientRect();
-  return { x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) };
+  const k = Math.min(r.width / canvas.width, r.height / canvas.height);
+  const w = canvas.width * k, h = canvas.height * k;
+  const left = r.left + (r.width - w) / 2, top = r.top + (r.height - h) / 2;
+  return { x: Math.min(1, Math.max(0, (e.clientX - left) / w)), y: Math.min(1, Math.max(0, (e.clientY - top) / h)) };
 };
 const touch = (event) => send({ Touch: { event } });
 let down = false, pendingMove = null;

@@ -76,6 +76,12 @@ fn pair_message_files_screen_forget() {
     pc.send(AppMsg::Input { event: InputEvent::Click { button: MouseButton::Right } });
     wait(&hp_rx, "click", |e| matches!(e, Event::App(AppMsg::Input { event: InputEvent::Click { button: MouseButton::Right } })));
 
+    // a message over the frame limit is dropped with an error; the link keeps working
+    hp.send(AppMsg::Wallpaper { jpeg: vec![0; 5 << 20] });
+    wait(&hp_rx, "oversize error", |e| matches!(e, Event::Error(m) if m.contains("terlalu besar")));
+    hp.send(AppMsg::Text { text: "after".into() });
+    wait(&pc_rx, "text after oversize", |e| matches!(e, Event::App(AppMsg::Text { text }) if text == "after"));
+
     // pc asks before accepting; a rejected file is reported to the sender
     let small = root.join("kecil.txt");
     std::fs::write(&small, b"halo").unwrap();
