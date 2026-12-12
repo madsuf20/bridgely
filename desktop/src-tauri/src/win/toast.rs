@@ -131,7 +131,12 @@ impl Toasts {
             Ok(())
         }))?;
         self.notifier.Show(&toast)?;
-        self.live.lock().unwrap().insert(t.tag.to_string(), toast);
+        let mut live = self.live.lock().unwrap();
+        // shortcut: old toasts lose their buttons past 300 live ones; fine for a chat-heavy day
+        if live.len() > 300 {
+            live.clear();
+        }
+        live.insert(t.tag.to_string(), toast);
         Ok(())
     }
 
@@ -140,13 +145,6 @@ impl Toasts {
             if let Ok(h) = ToastNotificationManager::History() {
                 let _ = h.RemoveGroupedTagWithId(&HSTRING::from(tag), &HSTRING::from(GROUP), &HSTRING::from(AUMID));
             }
-        }
-    }
-
-    pub fn clear(&self) {
-        self.live.lock().unwrap().clear();
-        if let Ok(h) = ToastNotificationManager::History() {
-            let _ = h.RemoveGroupWithId(&HSTRING::from(GROUP), &HSTRING::from(AUMID));
         }
     }
 }

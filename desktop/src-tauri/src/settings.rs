@@ -15,6 +15,8 @@ pub struct Settings {
     pub auto_accept_files: bool,
     /// Keep running in the tray when the window is closed.
     pub close_to_tray: bool,
+    /// Let the phone move the mouse, type, lock the PC and view its screen.
+    pub remote_control: bool,
     /// Packages whose notifications are hidden.
     pub muted: BTreeSet<String>,
 }
@@ -28,6 +30,7 @@ impl Default for Settings {
             clipboard_sync: true,
             auto_accept_files: true,
             close_to_tray: true,
+            remote_control: true,
             muted: BTreeSet::new(),
         }
     }

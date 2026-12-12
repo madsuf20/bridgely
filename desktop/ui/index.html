@@ -1,1 +1,201 @@
-<!doctype html><html><body><h1>Bridgely</h1></body></html>
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bridgely</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <!-- phone panel -->
+  <aside id="phone">
+    <div id="wall"></div>
+    <div class="phone-inner">
+      <header class="phone-head">
+        <div>
+          <div id="phone-name" class="title">Belum ada ponsel</div>
+          <div id="phone-sub" class="caption">Tidak tersambung</div>
+        </div>
+        <div id="battery" class="battery" hidden><span class="ico"></span><span id="battery-text"></span></div>
+      </header>
+      <div class="quick">
+        <button class="qbtn" id="btn-ring" title="Bunyikan ponsel" aria-label="Bunyikan ponsel"><span class="ico">&#xEA8F;</span></button>
+        <button class="qbtn" id="btn-mirror" title="Layar ponsel" aria-label="Layar ponsel"><span class="ico">&#xE8EA;</span></button>
+        <button class="qbtn" id="btn-sendfile" title="Kirim file" aria-label="Kirim file"><span class="ico">&#xE898;</span></button>
+        <button class="qbtn" id="btn-sync" title="Muat ulang dari ponsel" aria-label="Muat ulang dari ponsel"><span class="ico">&#xE895;</span></button>
+      </div>
+      <section id="media" class="card glass" hidden>
+        <div class="media-meta">
+          <div id="media-title" class="body-strong ellipsis"></div>
+          <div id="media-sub" class="caption ellipsis"></div>
+        </div>
+        <div class="media-ctl">
+          <button class="icon-btn" data-media="Previous" aria-label="Sebelumnya"><span class="ico">&#xE892;</span></button>
+          <button class="icon-btn" data-media="Toggle" id="media-toggle" aria-label="Putar/jeda"><span class="ico">&#xE768;</span></button>
+          <button class="icon-btn" data-media="Next" aria-label="Berikutnya"><span class="ico">&#xE893;</span></button>
+        </div>
+      </section>
+      <div class="notif-head">
+        <span class="subtitle">Notifikasi</span>
+        <button class="link" id="notif-clear">Hapus semua</button>
+      </div>
+      <div id="notifs" class="notifs"><div class="empty caption">Tidak ada notifikasi</div></div>
+    </div>
+  </aside>
+
+  <!-- main area -->
+  <main>
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-page="messages" role="tab"><span class="ico">&#xE8BD;</span>Pesan</button>
+      <button class="tab" data-page="photos" role="tab"><span class="ico">&#xEB9F;</span>Foto</button>
+      <button class="tab" data-page="calls" role="tab"><span class="ico">&#xE717;</span>Panggilan</button>
+      <button class="tab" data-page="screen" role="tab"><span class="ico">&#xE8EA;</span>Layar</button>
+      <button class="tab" data-page="files" role="tab"><span class="ico">&#xE8B7;</span>File</button>
+      <span class="spacer"></span>
+      <button class="tab icon-only" data-page="settings" role="tab" aria-label="Pengaturan"><span class="ico">&#xE713;</span></button>
+    </nav>
+
+    <section class="page active" id="page-messages">
+      <div class="split">
+        <div class="list-pane">
+          <div class="pane-head"><span class="subtitle">Percakapan</span>
+            <button class="icon-btn" id="sms-new" aria-label="Pesan baru"><span class="ico">&#xE710;</span></button></div>
+          <div id="threads" class="list"></div>
+        </div>
+        <div class="detail-pane">
+          <div id="conv-head" class="pane-head"><span class="subtitle" id="conv-title">Pilih percakapan</span></div>
+          <div id="conv" class="conv"></div>
+          <form id="composer" class="composer" hidden>
+            <input id="sms-to" class="input" placeholder="Nomor tujuan" hidden>
+            <input id="sms-text" class="input grow" placeholder="Ketik pesan" autocomplete="off">
+            <button class="btn accent" type="submit"><span class="ico">&#xE724;</span></button>
+          </form>
+        </div>
+      </div>
+    </section>
+
+    <section class="page" id="page-photos">
+      <div class="page-head"><span class="subtitle">Foto terbaru</span>
+        <button class="btn" id="photos-refresh"><span class="ico">&#xE72C;</span>Muat ulang</button></div>
+      <div id="photos" class="grid"></div>
+    </section>
+
+    <section class="page" id="page-calls">
+      <div class="split">
+        <div class="list-pane">
+          <div class="pane-head"><span class="subtitle">Riwayat panggilan</span>
+            <button class="icon-btn" id="calls-refresh" aria-label="Muat ulang"><span class="ico">&#xE72C;</span></button></div>
+          <div id="calllog" class="list"></div>
+        </div>
+        <div class="detail-pane center">
+          <div id="call-active" class="card call-card" hidden>
+            <div class="avatar big"><span class="ico">&#xE77B;</span></div>
+            <div id="call-who" class="title"></div>
+            <div id="call-phase" class="caption"></div>
+            <div class="row">
+              <button class="btn accent" id="call-answer"><span class="ico">&#xE717;</span>Jawab</button>
+              <button class="btn danger" id="call-end"><span class="ico">&#xE778;</span>Akhiri</button>
+            </div>
+          </div>
+          <form id="dialer" class="card dialer">
+            <span class="subtitle">Panggil</span>
+            <input id="dial-number" class="input" placeholder="Nomor telepon" inputmode="tel" autocomplete="off">
+            <button class="btn accent" type="submit"><span class="ico">&#xE717;</span>Panggil lewat ponsel</button>
+            <span class="caption">Panggilan berjalan di ponsel; suaranya tetap di ponsel.</span>
+          </form>
+        </div>
+      </div>
+    </section>
+
+    <section class="page" id="page-screen">
+      <div class="page-head"><span class="subtitle">Layar ponsel</span>
+        <div class="row">
+          <button class="btn accent" id="mirror-start"><span class="ico">&#xE768;</span>Mulai</button>
+          <button class="btn" id="mirror-stop" hidden><span class="ico">&#xE71A;</span>Berhenti</button>
+        </div></div>
+      <div class="mirror-wrap">
+        <div id="mirror-hint" class="empty caption">Tampilkan layar ponsel di sini dan kendalikan dengan mouse dan keyboard.<br>
+          Ponsel akan meminta izin merekam layar, dan kontrol butuh layanan aksesibilitas Bridgely.</div>
+        <canvas id="mirror" tabindex="0" hidden></canvas>
+        <div class="navbar" id="mirror-nav" hidden>
+          <button class="icon-btn" data-btn="Back" aria-label="Kembali"><span class="ico">&#xE72B;</span></button>
+          <button class="icon-btn" data-btn="Home" aria-label="Beranda"><span class="ico">&#xE80F;</span></button>
+          <button class="icon-btn" data-btn="Recents" aria-label="Aplikasi terbaru"><span class="ico">&#xE8A9;</span></button>
+        </div>
+      </div>
+    </section>
+
+    <section class="page" id="page-files">
+      <div class="page-head"><span class="subtitle">Transfer file</span>
+        <button class="btn accent" id="files-pick"><span class="ico">&#xE898;</span>Kirim file</button></div>
+      <div class="drop caption" id="drop">Seret file ke jendela ini untuk mengirimnya ke ponsel.</div>
+      <div id="transfers" class="list"></div>
+    </section>
+
+    <section class="page" id="page-settings">
+      <div class="settings">
+        <h1 class="title-large">Pengaturan</h1>
+        <h2 class="subtitle">Umum</h2>
+        <div class="card setting"><div><div class="body-strong">Tema</div><div class="caption">Tampilan aplikasi</div></div>
+          <select id="set-theme" class="select"><option value="system">Ikuti Windows</option><option value="light">Terang</option><option value="dark">Gelap</option></select></div>
+        <label class="card setting"><div><div class="body-strong">Banner notifikasi</div><div class="caption">Tampilkan notifikasi ponsel sebagai banner Windows</div></div>
+          <input type="checkbox" class="toggle" id="set-banners"></label>
+        <label class="card setting"><div><div class="body-strong">Sinkron clipboard</div><div class="caption">Teks yang disalin di satu perangkat bisa ditempel di perangkat lain</div></div>
+          <input type="checkbox" class="toggle" id="set-clipboard"></label>
+        <label class="card setting"><div><div class="body-strong">Terima file otomatis</div><div class="caption">File dari ponsel tepercaya langsung disimpan ke Unduhan\Bridgely</div></div>
+          <input type="checkbox" class="toggle" id="set-autoaccept"></label>
+        <label class="card setting"><div><div class="body-strong">Kontrol dari ponsel</div><div class="caption">Ponsel boleh menggerakkan mouse, mengetik, mengunci PC, dan melihat layar PC</div></div>
+          <input type="checkbox" class="toggle" id="set-remote"></label>
+        <label class="card setting"><div><div class="body-strong">Mulai bersama Windows</div><div class="caption">Berjalan di baki sistem saat masuk</div></div>
+          <input type="checkbox" class="toggle" id="set-autostart"></label>
+        <label class="card setting"><div><div class="body-strong">Tetap berjalan saat ditutup</div><div class="caption">Menutup jendela menyembunyikannya ke baki sistem</div></div>
+          <input type="checkbox" class="toggle" id="set-tray"></label>
+        <h2 class="subtitle">Perangkat</h2>
+        <div id="devices"></div>
+        <button class="btn" id="add-device"><span class="ico">&#xE710;</span>Tambah perangkat</button>
+        <h2 class="subtitle">Aplikasi yang dibisukan</h2>
+        <div id="muted" class="caption">Tidak ada</div>
+        <h2 class="subtitle">Tentang</h2>
+        <div class="card setting"><div><div class="body-strong">Bridgely untuk Windows</div><div class="caption" id="about-id"></div></div></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- pairing -->
+<div id="pair" class="overlay" hidden>
+  <div class="dialog">
+    <h1 class="title">Sambungkan ponsel</h1>
+    <p class="caption">Buka Bridgely di ponsel, pilih <b>Tambah PC</b>, lalu pindai kode QR ini. Kode berlaku 5 menit dan sekali pakai.</p>
+    <div class="pair-body">
+      <img id="pair-qr" alt="Kode QR pairing" width="220" height="220">
+      <div class="pair-side">
+        <span class="caption">Atau salin kode ini ke ponsel:</span>
+        <textarea id="pair-code" class="input mono" readonly rows="6"></textarea>
+        <button class="btn" id="pair-copy"><span class="ico">&#xE8C8;</span>Salin kode</button>
+        <span class="caption">Punya kode dari ponsel?</span>
+        <form id="pair-join" class="row"><input id="pair-input" class="input grow mono" placeholder="Tempel kode dari ponsel" autocomplete="off">
+          <button class="btn accent" type="submit">Sambung</button></form>
+      </div>
+    </div>
+    <div class="dialog-foot"><button class="btn" id="pair-close">Tutup</button></div>
+  </div>
+</div>
+
+<!-- OTP: show (host) or ask (joiner) -->
+<div id="otp" class="overlay" hidden>
+  <div class="dialog small">
+    <h1 class="title" id="otp-title">Kode verifikasi</h1>
+    <p class="caption" id="otp-text"></p>
+    <div id="otp-show" class="otp-code mono"></div>
+    <form id="otp-form" class="row" hidden><input id="otp-input" class="input grow mono" maxlength="7" inputmode="numeric" placeholder="6 digit" autocomplete="one-time-code">
+      <button class="btn accent" type="submit">Verifikasi</button></form>
+    <div class="dialog-foot"><button class="btn" id="otp-close">Batal</button></div>
+  </div>
+</div>
+
+<div id="snack" class="snack" hidden></div>
+<script src="main.js"></script>
+</body>
+</html>
