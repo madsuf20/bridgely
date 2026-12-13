@@ -90,6 +90,28 @@ phone's replies show up in the PC's chat. Files dropped on the window go to the 
 
 ![Share tab on the PC and the activity list on the phone](docs/screenshots/share.png)
 
+**Messages.** The phone's SMS threads, newest first, with unread dots, search and a pencil to
+start a new message. Opening a thread loads its messages grouped by day; the box at the bottom
+sends an SMS through the phone (its SIM, its number). New SMS also arrive as Windows banners with
+an inline reply.
+
+![Messages tab: SMS threads and a conversation](docs/screenshots/messages.png)
+
+**Photos.** The phone's most recent photos and screenshots (60 by default) as thumbnails, loaded
+over the link on demand with Reload. Clicking one opens it in a viewer: the full-size original
+comes over as a regular (verified, resumable) file transfer and stays on the PC, so a second look
+is instant. Nothing is uploaded anywhere.
+
+![Photos tab: recent photos from the phone](docs/screenshots/photos.png)
+
+**Calls.** The phone's call log (incoming, outgoing, missed) with contact search, and a dial pad
+that makes the phone place the call. An incoming call shows a Windows banner with Answer and
+Reject; the conversation itself stays on the phone (Bridgely does not carry call audio). The
+list is empty in this shot: the phone sent no call history (no call log permission granted yet,
+or no calls).
+
+![Calls tab: call history and dial pad](docs/screenshots/calls.png)
+
 **Remote desktop.** Left: the phone as touchpad and keyboard. Right: the PC's screen full screen
 on the phone in landscape; the PC shows its "being viewed" banner with a Stop button the whole
 time.
@@ -253,6 +275,31 @@ errors) to stderr.
 | Notifications | the connection service, transfer progress, messages from the PC |
 | All files access (optional) | reading the phone's wallpaper (Android gives it only to apps with this access) |
 | USB debugging (optional) | smart connect over the cable; Wi-Fi/Bluetooth/data/location from the PC |
+
+## Credits
+
+Bridgely is glue around excellent open-source projects and platform APIs. Per feature:
+
+| Feature | Built on |
+|---|---|
+| Connection, hole punching, relay, encryption | [iroh](https://github.com/n0-computer/iroh) by n0 (QUIC via [noq](https://github.com/n0-computer/noq)), public relays run by n0 |
+| Smart connect over USB | [Android Debug Bridge (adb)](https://developer.android.com/tools/adb) from the Android SDK platform-tools |
+| Async runtime, sockets | [Tokio](https://tokio.rs), [socket2](https://github.com/rust-lang/socket2) |
+| Protocol encoding | [postcard](https://github.com/jamesmunns/postcard), [serde](https://serde.rs) |
+| File integrity and resume | [BLAKE3](https://github.com/BLAKE3-team/BLAKE3) |
+| Pairing codes | [data-encoding](https://github.com/ia0/data-encoding) (codes), [qrcode](https://github.com/kennytm/qrcode-rust) (QR on the PC), [ML Kit barcode scanning](https://developers.google.com/ml-kit/vision/barcode-scanning) + [CameraX](https://developer.android.com/media/camera/camerax) (QR scanner on the phone) |
+| Rust core in the Android app | [UniFFI](https://github.com/mozilla/uniffi-rs) by Mozilla, [JNA](https://github.com/java-native-access/jna), [cargo-ndk](https://github.com/bbqsrc/cargo-ndk) |
+| Windows UI | [Slint](https://slint.dev) (Fluent style), [tray-icon](https://github.com/tauri-apps/tray-icon), [rfd](https://github.com/PolyMeilex/rfd) (file dialogs) |
+| Windows integration: toasts, input, media, capture, H.264, DPAPI | [windows-rs](https://github.com/microsoft/windows-rs) by Microsoft over WinRT/Win32 (ToastNotification, SendInput, GlobalSystemMediaTransportControls, DXGI Desktop Duplication, Media Foundation, DPAPI) |
+| Clipboard sync (PC) | [arboard](https://github.com/1Password/arboard) by 1Password |
+| Images, cover art, wallpaper | [image](https://github.com/image-rs/image) |
+| Android UI | [Jetpack Compose](https://developer.android.com/compose) + Material 3, [kotlinx.coroutines](https://github.com/Kotlin/kotlinx.coroutines) |
+| Phone notifications, media, cover art | Android `NotificationListenerService` and `MediaSession` |
+| Phone screen on the PC | Android `MediaProjection` + `MediaCodec`; Windows Media Foundation H.264 decoder |
+| PC screen on the phone, phone control | Windows DXGI + Media Foundation encoder; Android `MediaCodec` decoder and `AccessibilityService` |
+| SMS, photos, calls, control center | Android `Telephony`, `MediaStore`, `CallLog`, `TelecomManager`, `CameraManager`, `AudioManager`, `NotificationManager` |
+| Installer | [NSIS](https://nsis.sourceforge.io) |
+| Error handling | [anyhow](https://github.com/dtolnay/anyhow), [thiserror](https://github.com/dtolnay/thiserror) |
 
 ## Troubleshooting
 
